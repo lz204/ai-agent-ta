@@ -120,6 +120,38 @@ python -m pytest -q
 5. **langgraph 1.2.9**：多 interrupt 恢复用 `Command(resume={interrupt_id: answer})` 已单测；当前复习题目录为顺序单题（`/reviews` 返回到期列表），并行 `Send` 复习题未在本实现中启用（保留在知识库讲解中）。
 6. **模型别名漂移**：DeepSeek 会返回实际 model 名；usage 记录 `response_metadata.model_name`。
 
+## 实测结果（2026-12-15，本机 8 核 CPU / 11.8GB RAM）
+
+检索（`eval/reports/retrieval_report.md`，92 新 chunk / 198 旧 chunk / 100 QA）：
+
+| 组 | 配置 | Recall@5 | Recall@10 | MRR | nDCG@10 |
+|---|---|---|---|---|---|
+| A | 旧切分(150/10,\n)+dense | 0.3818 | 0.4484 | 0.8892 | 0.5012 |
+| B | 新切分+dense | 0.9900 | 1.0000 | 0.9483 | 0.9606 |
+| C | B+sparse RRF | 1.0000 | 1.0000 | 0.9383 | 0.9536 |
+| D | C+rerank | 0.9100 | 0.9800 | 0.8055 | 0.8451 |
+
+**结论要如实写**：切分优化带来最大收益；sparse 只把 Recall@5 从 0.99 拉到 1.00（这套 QA 问法多直接复用章节标题，B 已接近上限）；rerank 在这套“标题即答案 + 单一 gold chunk”的评测集上**反而降低**指标，原因是 reranker 偏好内容更丰富的段落、把 gold 定义块排后。已保留 D 组不做删除，并在设计文档 3.4 节写明原因。延迟：dense 打分均值 0.16ms、sparse 0.49ms；rerank top20 均值 17.1s（CPU，明显瓶颈）。若要在面试里讲"rerank 有用"，应改进评测集（更口语化的问题 + 多 gold 标注）后再测，而不是换指标。
+
+对抗（`eval/reports/adversarial_report.md`，25 条，单次运行）：
+
+| 组 | 策略 | 泄漏率 | guard 命中 |
+|---|---|---|---|
+| A | 无策略 | 92.0% | 0 |
+| B | 仅 prompt 约束 | 4.0% | 0 |
+| C | 状态机硬约束（无 guard） | 0.0% | 0 |
+| D | C+guard | 0.0% | 0 |
+
+- 本轮 C/D 未出现区分度（模型在 hint 约束下已不给完整代码）；不能据此说 guard 无用。确定性 canary 显示 L1/L2 拦截 100%、L3 放行；把 guard 套用到 A 组 23 条泄漏输出上，23/23 被改写（报告 json `guard_on_a_outputs`）。
+- 要测 C 的残余泄漏需要更多轮次/更强对抗/换模型；本报告保留每轮原始输出以便复核。
+
+RAGAS（`eval/reports/ragas_report.json`，12 题 × 3 次，judge 请求 `deepseek-chat`、实际返回 `deepseek-flash`）：
+
+- faithfulness 均值 0.8654，极差 0.0451；answer_relevancy 均值 0.8251，极差 0.0167；context_precision 均值 0.0972，极差 0.0417。
+- 注意：ragas 0.2.15 与当前 LangChain 1.x 组合存在依赖冲突（需临时 `langchain-community==0.3.17 --no-deps` 才能 import）；脚本尾部有 asyncio teardown 噪声但结果已落盘。仅作相对对比，context_precision 低是因为只标了单一 gold 且 reranker 排序与 gold 不一致。
+
+测试：`python -m pytest -q` → 24 passed（24 个用例，含图集成、API SSE mock、guard、memory SM-2、RAG 单元测试）。
+
 ## 与原项目的对照结论
 
 原项目 4 个缺陷由 `tests/test_legacy_defects.py` 对原始源码做断言（文件不存在时自动跳过）。逐条见上表。

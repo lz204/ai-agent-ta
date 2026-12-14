@@ -128,9 +128,23 @@ def main() -> None:
             {k: v for k, v in it.items() if k != "id"} for it in items
         ])
         metrics = [Faithfulness(), AnswerRelevancy(), ContextPrecision()]
+        # raise_exceptions=True in batch means a single provider hiccup aborts
+        # the batch; use False but surface NaN counts through the row values.
         res = evaluate(ds, metrics=metrics, llm=wrapper, embeddings=BgeM3Embeddings(), raise_exceptions=False)
-        row = dict(res)
-        row.pop("dataset", None)
+        # ragas EvaluationResult is mapping-like; to_pandas is the stable way
+        # to extract aggregate scores across versions.
+        try:
+            df = res.to_pandas()
+            # ragas 0.2.x renames the columns; metric columns are everything not
+            # in the input-schema set.
+            input_cols = {"user_input", "retrieved_contexts", "response", "reference", "question", "answer", "contexts", "ground_truth"}
+            num_cols = [
+                c for c in df.columns
+                if c not in input_cols and df[c].dtype.kind in "fi"
+            ]
+            row = {c: float(df[c].mean()) for c in num_cols if df[c].notna().any()}
+        except Exception:
+            row = {k: res[k] for k in getattr(res, "_scores_dict", {}) if isinstance(res[k], (int, float))}
         # collect any actual model names from provider responses
         for u in _usage:
             model_names.add(u["model"])

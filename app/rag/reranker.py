@@ -20,7 +20,7 @@ def reranker_dir() -> Path:
 
 
 class Reranker:
-    def __init__(self, device: str | None = None, max_length: int = 512, batch_size: int = 8):
+    def __init__(self, device: str | None = None, max_length: int = 512, batch_size: int = 20):
         self.dir = reranker_dir()
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
         self.max_length = max_length
