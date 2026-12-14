@@ -1,0 +1,160 @@
+"""RAGAS generation quality evaluation.
+
+Requirements:
+  pip install ragas==0.2.15  (tested; newer ragas 0.4.x requires datasets>=4
+  which conflicts with huggingface_hub<1)
+  Extra pure-python deps: datasets, pyarrow, nest-asyncio, appdirs.
+
+Design:
+- Sample N questions (default 12) from eval/qa_set.jsonl.
+- Generate an answer with the product's retrieval + generation path.
+- Fixed judge model + prompt + temperature=0, repeated 3 times; report mean and range.
+- Record the *actual* model name returned by the provider.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from app.config import settings  # noqa: E402
+from app.rag.retrieve import retrieve  # noqa: E402
+from app.llm import get_llm, extract_json, usage_log  # noqa: E402
+
+QA = ROOT / "eval" / "qa_set.jsonl"
+REPORT = ROOT / "eval" / "reports" / "ragas_report.json"
+
+
+def _generate(question: str) -> tuple[str, list[str]]:
+    from langchain_core.messages import HumanMessage  # noqa: F401
+
+    res = retrieve(question, rerank=True)
+    contexts = [h.chunk.text for h in res.hits]
+    ctx = "\n\n".join(f"[{h.id}] {h.chunk.title_path}\n{h.chunk.text}" for h in res.hits)
+    llm = get_llm(role="ragas_gen")
+    t0 = time.perf_counter()
+    msg = llm.invoke(
+        [
+            {"role": "system", "content": "你是学习助教，请只根据给定上下文回答问题，引用来源编号；不知道就明说。"},
+            {"role": "user", "content": f"问题：{question}\n\n上下文：\n{ctx}"},
+        ]
+    )
+    record(res, msg, time.perf_counter() - t0)
+    return (msg.content if isinstance(msg.content, str) else str(msg.content)), contexts
+
+
+_usage: list[dict] = []
+
+
+def record(res, msg, elapsed: float) -> None:
+    meta = getattr(msg, "usage_metadata", None) or {}
+    _usage.append({
+        "model": getattr(msg, "response_metadata", {}).get("model_name", settings.model_name),
+        "role": "ragas_gen",
+        "prompt_tokens": int(meta.get("input_tokens", 0) or 0),
+        "completion_tokens": int(meta.get("output_tokens", 0) or 0),
+        "latency_ms": round(elapsed * 1000, 1),
+    })
+
+
+def _ragas_items(limit: int) -> list[dict]:
+    rows = [json.loads(l) for l in QA.read_text(encoding="utf-8").splitlines() if l.strip()]
+    # deterministic sample spanning topics
+    step = max(1, len(rows) // limit)
+    sample = rows[::step][:limit]
+    out = []
+    for q in sample:
+        answer, contexts = _generate(q["question"])
+        out.append({
+            "question": q["question"],
+            "answer": answer,
+            "contexts": contexts,
+            "ground_truth": "",  # RAGAS context_recall needs a reference; skip when absent
+            "id": q["id"],
+        })
+    return out
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--limit", type=int, default=12)
+    ap.add_argument("--repeats", type=int, default=3)
+    args = ap.parse_args()
+    try:
+        from datasets import Dataset
+        from ragas import evaluate
+        from ragas.metrics import AnswerRelevancy, ContextPrecision, Faithfulness
+        from ragas.llms import LangchainLLMWrapper
+        from ragas.embeddings import BaseRagasEmbeddings
+        import langchain_openai  # noqa: F401
+    except Exception as exc:  # noqa: BLE001
+        raise SystemExit(
+            "RAGAS 未安装或不兼容，跳过（不伪造数据）。请先: pip install ragas==0.2.15 datasets pyarrow nest-asyncio appdirs\n"
+            f"import error: {exc}"
+        )
+
+    # adapters
+    from app.rag.encoder import get_encoder
+
+    class BgeM3Embeddings(BaseRagasEmbeddings):
+        def __init__(self):
+            self._enc = get_encoder()
+
+        def embed_query(self, text: str) -> list[float]:
+            return self._enc.encode([text], return_sparse=False)["dense_vecs"][0].tolist()
+
+        def embed_documents(self, texts: list[str]) -> list[list[float]]:
+            return self._enc.encode(list(texts), return_sparse=False)["dense_vecs"].tolist()
+
+        async def aembed_query(self, text: str) -> list[float]:
+            return self.embed_query(text)
+
+        async def aembed_documents(self, texts: list[str]) -> list[list[float]]:
+            return self.embed_documents(texts)
+
+    items = _ragas_items(args.limit)
+    REPORT.parent.mkdir(parents=True, exist_ok=True)
+    all_runs = []
+    model_names = set()
+    for i in range(args.repeats):
+        llm = get_llm(role="ragas_judge")
+        wrapper = LangchainLLMWrapper(llm)
+        ds = Dataset.from_list([
+            {k: v for k, v in it.items() if k != "id"} for it in items
+        ])
+        metrics = [Faithfulness(), AnswerRelevancy(), ContextPrecision()]
+        res = evaluate(ds, metrics=metrics, llm=wrapper, embeddings=BgeM3Embeddings(), raise_exceptions=False)
+        row = dict(res)
+        row.pop("dataset", None)
+        # collect any actual model names from provider responses
+        for u in _usage:
+            model_names.add(u["model"])
+        all_runs.append({k: (float(v) if isinstance(v, (int, float)) else v) for k, v in row.items()})
+        print("run", i + 1, all_runs[-1], flush=True)
+
+    summary = {}
+    for key in all_runs[0]:
+        vals = [r[key] for r in all_runs if isinstance(r.get(key), (int, float))]
+        if vals:
+            summary[key] = {"values": vals, "mean": round(sum(vals) / len(vals), 4), "range": round(max(vals) - min(vals), 4)}
+    out = {
+        "n": len(items),
+        "repeats": args.repeats,
+        "judge_request_model": "deepseek-chat",
+        "provider_model_names_seen": sorted(model_names),
+        "summary": summary,
+        "runs": all_runs,
+        "usage": _usage,
+        "note": "temperature=0; judge alias drift recorded; faithfulness on Chinese long answers is unstable; only relative comparison is meaningful.",
+    }
+    REPORT.write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(json.dumps(summary, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()

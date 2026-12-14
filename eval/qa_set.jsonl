@@ -1,0 +1,100 @@
+{"id": "qa_001", "question": "区别 Python 的可变对象和不可变对象", "gold_chunk_ids": ["01-python-basics#0001"], "topic": "Python 基础", "difficulty": 1}
+{"id": "qa_002", "question": "默认参数写成列表会有什么坑", "gold_chunk_ids": ["01-python-basics#0001"], "topic": "Python 基础", "difficulty": 1}
+{"id": "qa_003", "question": "浅拷贝和深拷贝的区别", "gold_chunk_ids": ["01-python-basics#0002"], "topic": "Python 基础", "difficulty": 1}
+{"id": "qa_004", "question": "为什么字典的键必须是不可变类型", "gold_chunk_ids": ["01-python-basics#0002"], "topic": "Python 基础", "difficulty": 2}
+{"id": "qa_005", "question": "Python 中 str 和 bytes 的区别", "gold_chunk_ids": ["01-python-basics#0003"], "topic": "Python 基础", "difficulty": 1}
+{"id": "qa_006", "question": "Windows 上 open() 不写 encoding 会怎样", "gold_chunk_ids": ["01-python-basics#0003"], "topic": "Python 基础", "difficulty": 2}
+{"id": "qa_007", "question": "列表推导式和生成器表达式有什么区别", "gold_chunk_ids": ["01-python-basics#0004"], "topic": "Python 基础", "difficulty": 1}
+{"id": "qa_008", "question": "Python 名称解析的 LEGB 规则", "gold_chunk_ids": ["02-python-functions#0001"], "topic": "函数与作用域", "difficulty": 1}
+{"id": "qa_009", "question": "nonlocal 和 global 的用法区别", "gold_chunk_ids": ["02-python-functions#0001"], "topic": "函数与作用域", "difficulty": 2}
+{"id": "qa_010", "question": "什么是闭包", "gold_chunk_ids": ["02-python-functions#0002"], "topic": "函数与作用域", "difficulty": 1}
+{"id": "qa_011", "question": "循环里创建 lambda 为什么都返回最后一个值", "gold_chunk_ids": ["02-python-functions#0003"], "topic": "函数与作用域", "difficulty": 2}
+{"id": "qa_012", "question": "装饰器怎么实现", "gold_chunk_ids": ["02-python-functions#0004"], "topic": "函数与作用域", "difficulty": 1}
+{"id": "qa_013", "question": "functools.wraps 有什么作用", "gold_chunk_ids": ["02-python-functions#0004"], "topic": "函数与作用域", "difficulty": 1}
+{"id": "qa_014", "question": "为什么需要装饰器", "gold_chunk_ids": ["02-python-functions#0006"], "topic": "函数与作用域", "difficulty": 1}
+{"id": "qa_015", "question": "@property 的用途", "gold_chunk_ids": ["03-python-oop-exceptions#0001"], "topic": "面向对象", "difficulty": 1}
+{"id": "qa_016", "question": "classmethod 和 staticmethod 有什么区别", "gold_chunk_ids": ["03-python-oop-exceptions#0001"], "topic": "面向对象", "difficulty": 2}
+{"id": "qa_017", "question": "dataclass 设置 frozen=True 意味着什么", "gold_chunk_ids": ["03-python-oop-exceptions#0002"], "topic": "面向对象", "difficulty": 2}
+{"id": "qa_018", "question": "为什么不要写裸 except", "gold_chunk_ids": ["03-python-oop-exceptions#0003"], "topic": "异常", "difficulty": 1}
+{"id": "qa_019", "question": "迭代器和可迭代对象的区别", "gold_chunk_ids": ["03-python-oop-exceptions#0004"], "topic": "迭代协议", "difficulty": 2}
+{"id": "qa_020", "question": "contextlib.contextmanager 怎么用", "gold_chunk_ids": ["03-python-oop-exceptions#0005"], "topic": "上下文管理器", "difficulty": 2}
+{"id": "qa_021", "question": "多进程、多线程、协程怎么选", "gold_chunk_ids": ["04-python-async#0001"], "topic": "异步", "difficulty": 2}
+{"id": "qa_022", "question": "asyncio.gather 的用法", "gold_chunk_ids": ["04-python-async#0002"], "topic": "异步", "difficulty": 1}
+{"id": "qa_023", "question": "在协程里调用 time.sleep 会怎样", "gold_chunk_ids": ["04-python-async#0003"], "topic": "异步", "difficulty": 2}
+{"id": "qa_024", "question": "asyncio.to_thread 是做什么的", "gold_chunk_ids": ["04-python-async#0003"], "topic": "异步", "difficulty": 1}
+{"id": "qa_025", "question": "asyncio.wait_for 和 TaskGroup", "gold_chunk_ids": ["04-python-async#0004"], "topic": "异步", "difficulty": 2}
+{"id": "qa_026", "question": "gather 的 return_exceptions 参数怎么用", "gold_chunk_ids": ["04-python-async#0005"], "topic": "异步", "difficulty": 2}
+{"id": "qa_027", "question": "为什么 asyncio 不是多线程", "gold_chunk_ids": ["04-python-async#0006"], "topic": "异步", "difficulty": 2}
+{"id": "qa_028", "question": "GIL 是什么", "gold_chunk_ids": ["04-python-async#0006"], "topic": "异步", "difficulty": 1}
+{"id": "qa_029", "question": "Chain 和 Agent 的区别", "gold_chunk_ids": ["05-langchain-agent#0001"], "topic": "LangChain", "difficulty": 1}
+{"id": "qa_030", "question": "ReAct 和 Plan-and-Execute 怎么选", "gold_chunk_ids": ["05-langchain-agent#0002"], "topic": "LangChain", "difficulty": 2}
+{"id": "qa_031", "question": "旧版 initialize_agent 为什么被弃用", "gold_chunk_ids": ["05-langchain-agent#0003"], "topic": "LangChain", "difficulty": 2}
+{"id": "qa_032", "question": "OpenAI 工具调用协议中的 tool_calls", "gold_chunk_ids": ["05-langchain-agent#0004"], "topic": "LangChain", "difficulty": 2}
+{"id": "qa_033", "question": "Agent 的常见失败模式有哪些", "gold_chunk_ids": ["05-langchain-agent#0005"], "topic": "LangChain", "difficulty": 2}
+{"id": "qa_034", "question": "StateGraph 是什么", "gold_chunk_ids": ["06-langgraph-core#0001"], "topic": "LangGraph", "difficulty": 1}
+{"id": "qa_035", "question": "State 中未声明的键会怎样", "gold_chunk_ids": ["06-langgraph-core#0001"], "topic": "LangGraph", "difficulty": 2}
+{"id": "qa_036", "question": "add_conditional_edges 怎么使用", "gold_chunk_ids": ["06-langgraph-core#0003"], "topic": "LangGraph", "difficulty": 1}
+{"id": "qa_037", "question": "checkpointer 和 thread_id 的关系", "gold_chunk_ids": ["06-langgraph-core#0004"], "topic": "LangGraph", "difficulty": 2}
+{"id": "qa_038", "question": "interrupt 恢复时节点为什么重跑", "gold_chunk_ids": ["06-langgraph-core#0005", "12-interview#0007"], "topic": "LangGraph", "difficulty": 2}
+{"id": "qa_039", "question": "LangGraph 的 Send 并行分支", "gold_chunk_ids": ["06-langgraph-core#0006"], "topic": "LangGraph", "difficulty": 2}
+{"id": "qa_040", "question": "子图怎么加入父图", "gold_chunk_ids": ["06-langgraph-core#0007"], "topic": "LangGraph", "difficulty": 2}
+{"id": "qa_041", "question": "stream_mode 的 messages 和 updates 区别", "gold_chunk_ids": ["06-langgraph-core#0008"], "topic": "LangGraph", "difficulty": 2}
+{"id": "qa_042", "question": "为什么有 guard 时不能直接流 token", "gold_chunk_ids": ["06-langgraph-core#0008"], "topic": "LangGraph", "difficulty": 2}
+{"id": "qa_043", "question": "RAG 的切分策略", "gold_chunk_ids": ["07-rag-hybrid#0001"], "topic": "RAG", "difficulty": 1}
+{"id": "qa_044", "question": "chunk 大小对检索有什么影响", "gold_chunk_ids": ["07-rag-hybrid#0001"], "topic": "RAG", "difficulty": 2}
+{"id": "qa_045", "question": "dense 和 sparse 召回的区别", "gold_chunk_ids": ["07-rag-hybrid#0002"], "topic": "RAG", "difficulty": 1}
+{"id": "qa_046", "question": "BGE-M3 sparse 是 BM25 吗", "gold_chunk_ids": ["07-rag-hybrid#0002"], "topic": "RAG", "difficulty": 2}
+{"id": "qa_047", "question": "RRF 融合的公式是什么", "gold_chunk_ids": ["07-rag-hybrid#0003"], "topic": "RAG", "difficulty": 1}
+{"id": "qa_048", "question": "rerank 为什么不能预先建索引", "gold_chunk_ids": ["07-rag-hybrid#0004"], "topic": "RAG", "difficulty": 2}
+{"id": "qa_049", "question": "小语料为什么不用向量数据库", "gold_chunk_ids": ["07-rag-hybrid#0005"], "topic": "RAG", "difficulty": 2}
+{"id": "qa_050", "question": "ChromaDB 能存 sparse 吗", "gold_chunk_ids": ["12-interview#0003", "07-rag-hybrid#0005"], "topic": "RAG", "difficulty": 2}
+{"id": "qa_051", "question": "Recall@K、MRR、nDCG 怎么定义", "gold_chunk_ids": ["07-rag-hybrid#0006"], "topic": "RAG", "difficulty": 2}
+{"id": "qa_052", "question": "查询改写有什么作用", "gold_chunk_ids": ["08-rag-evaluation#0001"], "topic": "RAG", "difficulty": 1}
+{"id": "qa_053", "question": "多轮追问时怎么做指代消解", "gold_chunk_ids": ["08-rag-evaluation#0002"], "topic": "RAG", "difficulty": 2}
+{"id": "qa_054", "question": "RAG 幻觉的成因", "gold_chunk_ids": ["08-rag-evaluation#0003"], "topic": "RAG", "difficulty": 2}
+{"id": "qa_055", "question": "幻觉率白名单为什么要包含会话全部输入", "gold_chunk_ids": ["08-rag-evaluation#0003"], "topic": "RAG", "difficulty": 2}
+{"id": "qa_056", "question": "小样本评估的统计学问题", "gold_chunk_ids": ["08-rag-evaluation#0004"], "topic": "RAG", "difficulty": 2}
+{"id": "qa_057", "question": "RAG 工程上的常见取舍", "gold_chunk_ids": ["08-rag-evaluation#0005"], "topic": "RAG", "difficulty": 1}
+{"id": "qa_058", "question": "MCP 协议是什么", "gold_chunk_ids": ["09-mcp#0001"], "topic": "MCP", "difficulty": 1}
+{"id": "qa_059", "question": "MCP 和 Function Calling 的区别", "gold_chunk_ids": ["09-mcp#0002"], "topic": "MCP", "difficulty": 2}
+{"id": "qa_060", "question": "一个好的工具定义应该怎么写", "gold_chunk_ids": ["09-mcp#0003"], "topic": "MCP", "difficulty": 1}
+{"id": "qa_061", "question": "MCP 接入时的安全边界", "gold_chunk_ids": ["09-mcp#0004"], "topic": "MCP", "difficulty": 2}
+{"id": "qa_062", "question": "如何做结构化输出", "gold_chunk_ids": ["10-prompt-engineering#0001"], "topic": "Prompt", "difficulty": 1}
+{"id": "qa_063", "question": "few-shot 示例怎么用", "gold_chunk_ids": ["10-prompt-engineering#0002"], "topic": "Prompt", "difficulty": 1}
+{"id": "qa_064", "question": "系统提示词怎么分层", "gold_chunk_ids": ["10-prompt-engineering#0003"], "topic": "Prompt", "difficulty": 1}
+{"id": "qa_065", "question": "提示注入怎么防御", "gold_chunk_ids": ["10-prompt-engineering#0004", "12-interview#0010"], "topic": "Prompt", "difficulty": 2}
+{"id": "qa_066", "question": "提示词和状态机是什么关系", "gold_chunk_ids": ["10-prompt-engineering#0005"], "topic": "Prompt", "difficulty": 2}
+{"id": "qa_067", "question": "为什么用显式状态机", "gold_chunk_ids": ["11-state-machine-engineering#0001"], "topic": "状态机", "difficulty": 2}
+{"id": "qa_068", "question": "三类中断语义的区别", "gold_chunk_ids": ["11-state-machine-engineering#0002"], "topic": "状态机", "difficulty": 2}
+{"id": "qa_069", "question": "怎么测试状态机", "gold_chunk_ids": ["11-state-machine-engineering#0003"], "topic": "状态机", "difficulty": 2}
+{"id": "qa_070", "question": "可观测性要记录什么", "gold_chunk_ids": ["11-state-machine-engineering#0004"], "topic": "状态机", "difficulty": 1}
+{"id": "qa_071", "question": "依赖版本为什么要固定", "gold_chunk_ids": ["11-state-machine-engineering#0005"], "topic": "状态机", "difficulty": 1}
+{"id": "qa_072", "question": "为什么用 RAG 而不是微调", "gold_chunk_ids": ["12-interview#0001"], "topic": "面试题", "difficulty": 1}
+{"id": "qa_073", "question": "为什么用向量数据库", "gold_chunk_ids": ["12-interview#0002"], "topic": "面试题", "difficulty": 1}
+{"id": "qa_074", "question": "怎么评测 RAG", "gold_chunk_ids": ["12-interview#0008"], "topic": "面试题", "difficulty": 1}
+{"id": "qa_075", "question": "为什么不使用智能路由", "gold_chunk_ids": ["12-interview#0009"], "topic": "面试题", "difficulty": 1}
+{"id": "qa_076", "question": "提示注入怎么防", "gold_chunk_ids": ["12-interview#0010"], "topic": "面试题", "difficulty": 1}
+{"id": "qa_077", "question": "并发用异步还是多线程", "gold_chunk_ids": ["12-interview#0011"], "topic": "面试题", "difficulty": 1}
+{"id": "qa_078", "question": "list.insert(0, x) 的复杂度", "gold_chunk_ids": ["13-coding-practice#0001"], "topic": "编码", "difficulty": 1}
+{"id": "qa_079", "question": "Python 自定义排序 key 怎么写", "gold_chunk_ids": ["13-coding-practice#0002"], "topic": "编码", "difficulty": 1}
+{"id": "qa_080", "question": "虚拟环境和依赖管理怎么做", "gold_chunk_ids": ["13-coding-practice#0003"], "topic": "工程", "difficulty": 1}
+{"id": "qa_081", "question": "临时目录怎么用", "gold_chunk_ids": ["13-coding-practice#0004"], "topic": "工程", "difficulty": 1}
+{"id": "qa_082", "question": "日志级别怎么选", "gold_chunk_ids": ["13-coding-practice#0005"], "topic": "工程", "difficulty": 1}
+{"id": "qa_083", "question": "闭包和循环的典型错误", "gold_chunk_ids": ["13-coding-practice#0006"], "topic": "编码", "difficulty": 1}
+{"id": "qa_084", "question": "可变默认参数的典型错误", "gold_chunk_ids": ["13-coding-practice#0007"], "topic": "编码", "difficulty": 1}
+{"id": "qa_085", "question": "RAG 评测集怎么造", "gold_chunk_ids": ["14-retrieval-eval-design#0001"], "topic": "评测", "difficulty": 2}
+{"id": "qa_086", "question": "消融实验怎么控制变量", "gold_chunk_ids": ["14-retrieval-eval-design#0002"], "topic": "评测", "difficulty": 2}
+{"id": "qa_087", "question": "生成评测和检索评测为什么要分开", "gold_chunk_ids": ["14-retrieval-eval-design#0003"], "topic": "评测", "difficulty": 2}
+{"id": "qa_088", "question": "延迟统计要报哪些口径", "gold_chunk_ids": ["14-retrieval-eval-design#0004"], "topic": "评测", "difficulty": 2}
+{"id": "qa_089", "question": "检索评测常见错误", "gold_chunk_ids": ["14-retrieval-eval-design#0005"], "topic": "评测", "difficulty": 2}
+{"id": "qa_090", "question": "Python 类型注解有什么用", "gold_chunk_ids": ["15-python-engineering#0001"], "topic": "工程", "difficulty": 1}
+{"id": "qa_091", "question": "Python 测试策略怎么设计", "gold_chunk_ids": ["15-python-engineering#0002"], "topic": "工程", "difficulty": 2}
+{"id": "qa_092", "question": "配置管理应该怎么做", "gold_chunk_ids": ["15-python-engineering#0003"], "topic": "工程", "difficulty": 1}
+{"id": "qa_093", "question": "FastAPI 里同步阻塞操作怎么处理", "gold_chunk_ids": ["15-python-engineering#0004"], "topic": "工程", "difficulty": 2}
+{"id": "qa_094", "question": "SSE 流式响应格式是什么", "gold_chunk_ids": ["15-python-engineering#0004"], "topic": "工程", "difficulty": 1}
+{"id": "qa_095", "question": "可复现性要记录哪些信息", "gold_chunk_ids": ["15-python-engineering#0005"], "topic": "工程", "difficulty": 2}
+{"id": "qa_096", "question": "项目安全清单有哪些", "gold_chunk_ids": ["15-python-engineering#0006"], "topic": "工程", "difficulty": 1}
+{"id": "qa_097", "question": "可观测性怎么落地", "gold_chunk_ids": ["15-python-engineering#0007"], "topic": "工程", "difficulty": 1}
+{"id": "qa_098", "question": "这套知识库覆盖哪些范围", "gold_chunk_ids": ["00-overview#0002"], "topic": "总纲", "difficulty": 1}
+{"id": "qa_099", "question": "这份知识库怎么使用", "gold_chunk_ids": ["00-overview#0003"], "topic": "总纲", "difficulty": 1}
+{"id": "qa_100", "question": "这份知识库的总纲是什么", "gold_chunk_ids": ["00-overview#0001"], "topic": "总纲", "difficulty": 1}

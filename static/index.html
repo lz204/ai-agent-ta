@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI Agent 学习助教</title>
+<style>
+  :root { --bg:#f4f6fb; --card:#fff; --ink:#1f2430; --muted:#6b7280; --pri:#3b5bdb; --pri2:#5c7cfa; --ok:#12b886; --bad:#e03131; --warn:#f08c00; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; background:var(--bg); color:var(--ink); }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 16px; display:grid; grid-template-columns: 1fr 280px; gap:16px; }
+  @media (max-width: 860px) { .wrap { grid-template-columns: 1fr; } }
+  header { grid-column: 1 / -1; display:flex; align-items:center; gap:12px; }
+  header h1 { font-size: 18px; margin:0; }
+  .pill { font-size:12px; padding:2px 8px; border-radius:999px; background:#e7edff; color:var(--pri); }
+  .card { background:var(--card); border-radius:12px; box-shadow:0 2px 10px rgba(15,23,42,.06); padding:14px; }
+  #chat { height: 62vh; overflow-y:auto; display:flex; flex-direction:column; gap:10px; padding:4px; }
+  .msg { max-width: 88%; padding:9px 12px; border-radius:10px; white-space:pre-wrap; word-break:break-word; line-height:1.55; font-size:14px; }
+  .user { align-self:flex-end; background:var(--pri); color:#fff; }
+  .ai { align-self:flex-start; background:#eef1f8; }
+  .sys { align-self:center; background:#fff4e6; color:#a86100; font-size:12px; }
+  .meta { font-size:12px; color:var(--muted); margin-top:4px; }
+  textarea { width:100%; min-height:64px; padding:10px; border:1px solid #d7dce6; border-radius:8px; resize:vertical; font-size:14px; }
+  .row { display:flex; gap:8px; align-items:center; margin-top:8px; flex-wrap:wrap; }
+  button { padding:8px 14px; border:0; border-radius:8px; background:var(--pri); color:#fff; cursor:pointer; font-size:14px; }
+  button.ghost { background:#edf0f7; color:var(--ink); }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  label.toggle { font-size:13px; display:flex; align-items:center; gap:6px; color:var(--muted); }
+  .side h3 { font-size:14px; margin:0 0 8px; }
+  .kv { font-size:12px; color:var(--muted); line-height:1.7; }
+  .badge { display:inline-block; padding:1px 6px; border-radius:4px; font-size:11px; background:#eef1f8; }
+  .quiz-box { border:1px dashed #c3c9d9; border-radius:8px; padding:10px; font-size:13px; margin-bottom:8px; }
+  .stages { display:flex; gap:6px; flex-wrap:wrap; margin:8px 0; }
+  .stage { font-size:11px; padding:2px 6px; border-radius:4px; background:#eef1f8; color:var(--muted); }
+  .stage.active { background:var(--pri); color:#fff; }
+  .stage.done { background:#d3f9d8; color:#087f5b; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>AI Agent 学习助教</h1>
+    <span class="pill" id="model-pill">loading…</span>
+    <span class="pill" id="hint-pill">hint L?</span>
+  </header>
+
+  <main class="card">
+    <div class="stages" id="stages"></div>
+    <div id="chat"></div>
+    <textarea id="input" placeholder="问一个 Python / LangGraph / RAG 问题；/assignment 写一个快排；直接说“给我一道题”开始练习"></textarea>
+    <div class="row">
+      <button id="send">发送</button>
+      <button id="resume" class="ghost" style="display:none">提交答案</button>
+      <button id="new" class="ghost">新会话</button>
+      <label class="toggle"><input type="checkbox" id="assignment"> 作业模式</label>
+      <button id="reviews" class="ghost">今日复习</button>
+      <button id="usage" class="ghost">用量</button>
+    </div>
+  </main>
+
+  <aside class="card side">
+    <h3>会话状态</h3>
+    <div class="kv" id="state">尚未开始</div>
+    <h3 style="margin-top:14px">题目</h3>
+    <div id="quiz"></div>
+    <h3 style="margin-top:14px">引用来源</h3>
+    <div id="cites" class="kv">—</div>
+  </aside>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let threadId = localStorage.getItem("ta_thread") || null;
+let waiting = false;
+let interruptId = null;
+let currentQuiz = null;
+
+function addMsg(cls, text, meta) {
+  const div = document.createElement("div");
+  div.className = "msg " + cls;
+  div.textContent = text;
+  if (meta) {
+    const m = document.createElement("div");
+    m.className = "meta"; m.textContent = meta;
+    div.appendChild(m);
+  }
+  $("chat").appendChild(div);
+  $("chat").scrollTop = $("chat").scrollHeight;
+  return div;
+}
+
+function setStages(nodes) {
+  const all = ["router","retrieve","hint_policy","generate","output_guard","interrupt","grade","memory_wr"];
+  $("stages").innerHTML = "";
+  let idx = -1;
+  all.forEach((n, i) => {
+    const s = document.createElement("span");
+    s.className = "stage" + (nodes.includes(n) ? " done" : "");
+    s.textContent = n;
+    $("stages").appendChild(s);
+  });
+}
+
+async function readSSE(resp, onEvent) {
+  if (!resp.ok) {
+    const t = await resp.text();
+    addMsg("sys", "请求失败：" + t);
+    return;
+  }
+  const reader = resp.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let idx;
+    while ((idx = buf.indexOf("\n\n")) >= 0) {
+      const raw = buf.slice(0, idx); buf = buf.slice(idx + 2);
+      let ev = "message", data = "";
+      for (const line of raw.split("\n")) {
+        if (line.startsWith("event:")) ev = line.slice(6).trim();
+        if (line.startsWith("data:")) data += line.slice(5).trim();
+      }
+      if (data) { try { onEvent(ev, JSON.parse(data)); } catch(e) { console.error(e); } }
+    }
+  }
+}
+
+function handleEvent(ev, data) {
+  if (ev === "route") {
+    $("hint-pill").textContent = "intent: " + data.intent;
+    setStages(data.intent === "quiz" ? ["router","hint_policy","generate","output_guard"] : ["router"]);
+  } else if (ev === "retrieved") {
+    $("cites").textContent = (data.hits || []).map(h => h.id).join("、") || "—";
+    setStages(["router","retrieve","hint_policy","generate","output_guard"]);
+  } else if (ev === "hint") {
+    $("hint-pill").textContent = "hint L" + data.hint_level;
+  } else if (ev === "guard") {
+    if (data.hit) addMsg("sys", "输出保护已拦截：" + (data.reason || ""));
+  } else if (ev === "grade") {
+    addMsg("sys", data.passed ? "判分通过" : ("判分未通过：" + (data.error || (data.failed_cases + " 个用例失败"))));
+    setStages(["router","hint_policy","generate","output_guard","interrupt","grade","memory_wr"]);
+  } else if (ev === "interrupt") {
+    waiting = true; interruptId = data.interrupt_id;
+    currentQuiz = data.quiz;
+    $("resume").style.display = "inline-block";
+    renderQuiz(currentQuiz);
+    addMsg("sys", "请提交你的答案（代码）");
+    setStages(["router","hint_policy","generate","output_guard","interrupt"]);
+  } else if (ev === "message") {
+    addMsg("ai", data.content);
+  } else if (ev === "done") {
+    if (data.thread_id) { threadId = data.thread_id; localStorage.setItem("ta_thread", threadId); }
+    if (!data.interrupted) { waiting = false; interruptId = null; $("resume").style.display = "none"; }
+    $("state").textContent =
+      `thread: ${threadId}\nintent: ${data.intent ?? "-"}\nhint: L${data.hint_level ?? "-"}  attempts: ${data.attempt_count ?? 0}\nusage: ${data.usage ? data.usage.calls : 0} calls, ${data.usage ? data.usage.prompt_tokens : 0}/${data.usage ? data.usage.completion_tokens : 0} tokens`;
+    $("send").disabled = false;
+  } else if (ev === "error") {
+    addMsg("sys", "错误：" + data.message);
+    $("send").disabled = false;
+  }
+}
+
+function renderQuiz(q) {
+  if (!q) { $("quiz").innerHTML = "—"; return; }
+  $("quiz").innerHTML = `<div class="quiz-box"><b>${q.title || ""}</b><br>${q.prompt || ""}<br><span class="meta">id: ${q.quiz_id || ""} · 难度 ${q.difficulty ?? "-"} · 限时 ${q.time_limit_ms ?? "-"}ms</span></div>`;
+}
+
+async function send() {
+  const text = $("input").value.trim();
+  if (!text || waiting) return;
+  addMsg("user", text);
+  $("input").value = "";
+  $("send").disabled = true;
+  const mode = $("assignment").checked ? "assignment" : "normal";
+  const body = { message: text, mode, thread_id: threadId };
+  const resp = await fetch("/chat", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body) });
+  await readSSE(resp, handleEvent);
+  $("send").disabled = false;
+}
+
+async function sendResume() {
+  const answer = $("input").value.trim();
+  if (!answer || !threadId) return;
+  addMsg("user", answer);
+  $("input").value = "";
+  $("resume").disabled = true;
+  const body = { thread_id: threadId, answer, interrupt_id: interruptId };
+  const resp = await fetch("/resume", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body) });
+  await readSSE(resp, handleEvent);
+  $("resume").disabled = false;
+}
+
+$("send").addEventListener("click", send);
+$("resume").addEventListener("click", sendResume);
+$("input").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); waiting ? sendResume() : send(); }
+});
+$("new").addEventListener("click", () => {
+  threadId = null; localStorage.removeItem("ta_thread"); waiting = false; interruptId = null; currentQuiz = null;
+  $("chat").innerHTML = ""; $("quiz").innerHTML = "—"; $("cites").textContent = "—";
+  $("state").textContent = "尚未开始"; $("hint-pill").textContent = "hint L?"; $("resume").style.display = "none";
+});
+$("reviews").addEventListener("click", async () => {
+  const r = await fetch("/reviews").then(r => r.json());
+  const q = r.questions && r.questions[0];
+  if (q) { addMsg("sys", "到期的复习题：" + q.title + "（说“开始复习”开始）"); }
+  else addMsg("sys", "今天没有到期复习题");
+});
+$("usage").addEventListener("click", async () => {
+  if (!threadId) { addMsg("sys", "还没有会话"); return; }
+  const u = await fetch("/usage/" + threadId).then(r => r.json());
+  addMsg("sys", `本会话 ${u.calls} 次调用，prompt ${u.prompt_tokens} tokens，completion ${u.completion_tokens} tokens`);
+});
+
+async function boot() {
+  try {
+    const h = await fetch("/health").then(r => r.json());
+    $("model-pill").textContent = h.model + " · " + (h.index.chunks || 0) + " chunks";
+  } catch (e) { $("model-pill").textContent = "offline"; }
+  if (threadId) {
+    try {
+      const s = await fetch("/state/" + threadId).then(r => r.json());
+      if (s.interrupts && s.interrupts.length) {
+        waiting = true; interruptId = s.interrupts[0].id; currentQuiz = s.interrupts[0].value;
+        $("resume").style.display = "inline-block"; renderQuiz(currentQuiz);
+        addMsg("sys", "恢复上次未完成的练习");
+      }
+    } catch (e) {}
+  }
+}
+boot();
+</script>
+</body>
+</html>

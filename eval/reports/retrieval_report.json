@@ -1,0 +1,75 @@
+{
+  "A_old_chunk_dense": {
+    "n": 100,
+    "recall@5": 0.3818,
+    "ndcg@5": 0.5171,
+    "recall@10": 0.4484,
+    "ndcg@10": 0.5012,
+    "mrr": 0.8892,
+    "hit@5": 0.98,
+    "hit@10": 1.0
+  },
+  "B_new_chunk_dense": {
+    "n": 100,
+    "recall@5": 0.99,
+    "ndcg@5": 0.9571,
+    "recall@10": 1.0,
+    "ndcg@10": 0.9606,
+    "mrr": 0.9483,
+    "hit@5": 0.99,
+    "hit@10": 1.0
+  },
+  "C_hybrid_rrf": {
+    "n": 100,
+    "recall@5": 1.0,
+    "ndcg@5": 0.9536,
+    "recall@10": 1.0,
+    "ndcg@10": 0.9536,
+    "mrr": 0.9383,
+    "hit@5": 1.0,
+    "hit@10": 1.0
+  },
+  "D_hybrid_rerank": {
+    "n": 100,
+    "recall@5": 0.91,
+    "ndcg@5": 0.8226,
+    "recall@10": 0.98,
+    "ndcg@10": 0.8451,
+    "mrr": 0.8055,
+    "hit@5": 0.91,
+    "hit@10": 0.98
+  },
+  "latency_ms": {
+    "dense_score": {
+      "mean": 0.23,
+      "p50": 0.17,
+      "p95": 0.29,
+      "max": 2.76,
+      "n": 100
+    },
+    "sparse_score": {
+      "mean": 0.59,
+      "p50": 0.52,
+      "p95": 1.05,
+      "max": 2.89,
+      "n": 100
+    },
+    "rerank_top20": {
+      "mean": 18766.15,
+      "p50": 17996.05,
+      "p95": 25537.21,
+      "max": 32914.41,
+      "n": 100
+    }
+  },
+  "corpus": {
+    "new_chunks": 92,
+    "baseline_chunks": 198,
+    "qa": 100
+  },
+  "models": {
+    "embedding": "BAAI/bge-m3",
+    "reranker": "BAAI/bge-reranker-v2-m3",
+    "device": "cpu"
+  }
+}

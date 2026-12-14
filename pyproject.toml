@@ -1,0 +1,14 @@
+[project]
+name = "agent-ta"
+version = "1.0.0"
+description = "AI Agent 学习助教：LangGraph 显式状态机 + BGE-M3 混合检索 + 防泄题提示分级"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+filterwarnings = ["ignore::DeprecationWarning"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"

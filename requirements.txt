@@ -1,0 +1,17 @@
+fastapi==0.168.0
+uvicorn==0.56.0
+langgraph==1.2.9
+langchain-core==1.9.4
+langchain-openai==1.5.1
+langgraph-checkpoint-sqlite==3.2.0
+aiosqlite==0.22.1
+python-dotenv==1.2.4
+numpy==2.4.3
+torch==2.6.0
+transformers==4.57.6
+sentence-transformers==3.0.0
+safetensors
+httpx==0.28.1
+pytest==9.2.0
+# 可选：RAGAS 评测（体积较大，含 datasets；与当前 transformers 组合可能存在版本约束，安装前先 pip install --dry-run ragas）
+# ragas==0.4.4

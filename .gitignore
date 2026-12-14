@@ -1,0 +1,30 @@
+﻿# Env / secrets
+.env
+.env.*
+!.env.example
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+# Runtime data
+data/
+models/
+*.sqlite
+*.sqlite3
+*.db
+*.npz
+*.npy
+*.log
+# build artifacts
+dist/
+build/
+*.egg-info/
+# node (if any)
+node_modules/
+# OS
+.DS_Store
+Thumbs.db
