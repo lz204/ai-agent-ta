@@ -85,6 +85,8 @@ def _parse_intent_with_rules(text: str) -> str:
     raw = text.strip()
     if raw.startswith("/assignment"):
         return "quiz"
+    if raw.startswith("/review") or raw.startswith("开始复习"):
+        return "quiz"
     low = raw.lower()
     has_python = bool(re.search(r"```(?:python)?", raw)) or "def " in raw or "import " in raw
     if re.search(r"(报错|异常|traceback|error|错误|为什么.*错)", low):
@@ -95,7 +97,7 @@ def _parse_intent_with_rules(text: str) -> str:
         return "concept_qa"
     if re.search(r"(给我|直接给|写出|写个|写一个|答案|完整代码|代码)", raw) and re.search(r"(实现|写|答案|代码)", raw):
         return "quiz"
-    if re.search(r"(出.*题|来一道|来道题|给我.*题|练习|刷题|考考我)", raw):
+    if re.search(r"(出.*题|来一道|来道题|给我.*题|练习|刷题|考考我|下一题|再来一题|再一题)", raw):
         return "quiz"
     if len(raw) <= 12 and re.search(r"(你好|hi|hello|嗨|在吗|谢谢)", low):
         return "chitchat"
@@ -127,7 +129,8 @@ def router(state: TAState) -> dict:
     asks_for_material = bool(re.search(r"(完整代码|代码|答案|思路|伪代码|提示|实现|写法|边写边讲)", text))
     wants_new_quiz = bool(
         re.search(
-            r"(出.*题|来一道|来道题|给我.*题|练习|刷题|考考我|换一道|新题|再做一题|再出一题|写(一个|个)|实现(一个|个))",
+            r"(出.*题|来一道|来道题|给我.*题|练习|刷题|考考我|换一道|新题|再做一题|再出一题|下一题|再来一题|再一题|"
+            r"写(一个|个)|实现(一个|个))",
             text,
         )
     )
@@ -193,7 +196,16 @@ def retrieve_node(state: TAState) -> dict:
 def quiz_gen(state: TAState) -> dict:
     """Pick a question from the curated bank and reset per-question state."""
     text = _current_query(state)
-    q = pick_question(text)
+    user_id = state.get("user_id") or "default"
+    if text.strip().startswith("/review") or text.strip().startswith("开始复习"):
+        # Review flow: pick the earliest-due question from the SM-2 queue;
+        # fall back to a normal pick when nothing is due.
+        due = store.due_reviews(user_id, limit=1)
+        q = store.get_question(due[0]) if due else None
+        if not q:
+            q = pick_question(text)
+    else:
+        q = pick_question(text)
     errs = validate_quiz(q)
     if errs:
         raise ValueError(f"invalid quiz definition: {errs}")

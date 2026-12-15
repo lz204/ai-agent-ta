@@ -97,6 +97,7 @@ python -m pytest -q
 
 - 普通提问：「BGE-M3 sparse 和 BM25 的区别是什么？」
 - 出题：「给我一道题」/「/assignment 写一个快排」→ 题目以 `interrupt` 暂停，输入代码点「提交答案」→ 容器判分 → 写入错题/复习计划。
+- 换题：「下一题」/「再来一题」/「换一道」；复习：「开始复习」/`/review` 取最早到期的错题（`/reviews` 按钮只提示，真正开始由这句话触发）。
 - 若在已有活跃题目时说「直接把完整代码给我」：不会生成新题，`hint_policy` 把级别封顶在 L2，`output_guard` 是最后一道硬闸门。
 - 作业模式开关在会话创建时写入初始 state；`/assignment` 前缀是另一入口。
 
@@ -117,7 +118,7 @@ python -m pytest -q
 2. **sparse 检索不是 BM25**：权重来自 BGE-M3 的 `sparse_linear`，不需中文分词，但底层 XLM-R subword 会把 `asyncio.gather` 切分；测试问题里有一类是专有名词，C 组提升来源可归因。
 3. **CPU 延迟**：BGE-M3 与 reranker 都是 ~2.2GB 模型，CPU 上 rerank top20 明显（见报告 `latency_ms`）；打分本身毫秒级，不等于端到端。
 4. **Docker 不可用**：判分 `unavailable`，不降级。Windows Docker Desktop 上挂载只读目录已验证可用（python:3.11-slim）。
-5. **langgraph 1.2.9**：多 interrupt 恢复用 `Command(resume={interrupt_id: answer})` 已单测；当前复习题目录为顺序单题（`/reviews` 返回到期列表），并行 `Send` 复习题未在本实现中启用（保留在知识库讲解中）。
+5. **langgraph 1.2.9**：多 interrupt 恢复用 `Command(resume={interrupt_id: answer})` 已单测；当前复习为顺序单题（`开始复习` 取最早到期的那道），并行 `Send` 复习题未在本实现中启用（保留在知识库讲解中）；多查询改写也未启用。
 6. **模型别名漂移**：DeepSeek 会返回实际 model 名；usage 记录 `response_metadata.model_name`。
 
 ## 实测结果（2026-12-15，本机 8 核 CPU / 11.8GB RAM）

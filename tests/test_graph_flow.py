@@ -157,6 +157,31 @@ def test_concept_qa_does_not_interrupt(isolated, monkeypatch):
     assert not st.next
 
 
+def test_next_question_intent(isolated, monkeypatch):
+    from app.graph import _parse_intent_with_rules
+
+    for text in ("下一题", "再来一题", "再出一题"):
+        assert _parse_intent_with_rules(text) == "quiz"
+
+
+def test_review_picks_due_question(isolated, monkeypatch):
+    from app.memory import store as store_mod
+
+    q = BY_ID["q_004"]
+    store_mod.save_question(q)
+    store_mod.schedule_review("default", q["quiz_id"], passed=False)
+    # force the review to be due now
+    with store_mod.db() as conn:
+        conn.execute("UPDATE reviews SET due_at = due_at - 86400 * 3 WHERE quiz_id=?", (q["quiz_id"],))
+    g = _graph()
+    cfg = {"configurable": {"thread_id": "t-review"}}
+    events = _stream_until_stop(g, initial_state() | {"messages": [HumanMessage(content="开始复习")]}, cfg)
+    assert any("__interrupt__" in e for e in events)
+    st = g.get_state(cfg)
+    assert st.values["intent"] == "quiz"
+    assert st.values["quiz_id"] == "q_004"
+
+
 def test_guard_strips_code_in_graph_at_l1(isolated, monkeypatch):
     import app.graph as gm
 
