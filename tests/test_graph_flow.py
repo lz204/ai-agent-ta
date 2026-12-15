@@ -12,6 +12,7 @@ import app.llm as llm_mod
 from app import config
 from app.graph import build_graph, initial_state
 from app.memory import store as store_mod
+from app.nodes.grade_runner import sign_grade_result
 from app.questions import BY_ID
 
 
@@ -42,7 +43,9 @@ def test_quiz_interrupts_and_resume_grades(isolated, monkeypatch):
 
     monkeypatch.setattr(
         gm, "run_student_code",
-        lambda code, cases, limit, **kw: {"passed": True, "failed_cases": 0, "status": "ok", "total": len(cases)},
+        lambda code, cases, limit, **kw: sign_grade_result(
+            {"passed": True, "failed_cases": 0, "status": "ok", "total": len(cases)}
+        ),
     )
     g = _graph()
     cfg = {"configurable": {"thread_id": "t-quiz"}}
@@ -74,7 +77,9 @@ def test_wrong_answer_keeps_active_quiz_and_attempt_increments_once(isolated, mo
 
     monkeypatch.setattr(
         gm, "run_student_code",
-        lambda code, cases, limit, **kw: {"passed": False, "failed_cases": len(cases), "status": "ok", "total": len(cases)},
+        lambda code, cases, limit, **kw: sign_grade_result(
+            {"passed": False, "failed_cases": len(cases), "status": "ok", "total": len(cases)}
+        ),
     )
     g = _graph()
     cfg = {"configurable": {"thread_id": "t-wrong"}}
@@ -184,10 +189,19 @@ def test_review_picks_due_question(isolated, monkeypatch):
 
 def test_review_batch_uses_parallel_send_and_resumes_per_interrupt(isolated, monkeypatch):
     import app.graph as gm
+    import app.nodes.review as review_mod
 
     monkeypatch.setattr(
         gm, "run_student_code",
-        lambda code, cases, limit, **kw: {"passed": True, "failed_cases": 0, "status": "ok", "total": len(cases)},
+        lambda code, cases, limit, **kw: sign_grade_result(
+            {"passed": True, "failed_cases": 0, "status": "ok", "total": len(cases)}
+        ),
+    )
+    monkeypatch.setattr(
+        review_mod, "run_student_code",
+        lambda code, cases, limit, **kw: sign_grade_result(
+            {"passed": True, "failed_cases": 0, "status": "ok", "total": len(cases)}
+        ),
     )
     for qid in ("q_001", "q_002", "q_003"):
         store_mod.save_question(BY_ID[qid])
@@ -226,6 +240,44 @@ def test_review_batch_uses_parallel_send_and_resumes_per_interrupt(isolated, mon
     assert n == 3
 
 
+def test_review_infra_failure_does_not_write_attempts_or_schedule(isolated, monkeypatch):
+    import app.graph as gm
+    import app.nodes.review as review_mod
+
+    monkeypatch.setattr(
+        gm, "run_student_code",
+        lambda code, cases, limit, **kw: sign_grade_result(
+            {"passed": False, "failed_cases": len(cases), "status": "unavailable", "total": len(cases)}
+        ),
+    )
+    monkeypatch.setattr(
+        review_mod, "run_student_code",
+        lambda code, cases, limit, **kw: sign_grade_result(
+            {"passed": False, "failed_cases": len(cases), "status": "unavailable", "total": len(cases)}
+        ),
+    )
+    for qid in ("q_001", "q_002"):
+        store_mod.save_question(BY_ID[qid])
+        store_mod.schedule_review("u-review-infra", qid, passed=False)
+        with store_mod.db() as conn:
+            conn.execute("UPDATE reviews SET due_at = due_at - 86400 * 3 WHERE quiz_id=?", (qid,))
+    g = _graph()
+    cfg = {"configurable": {"thread_id": "t-review-infra"}}
+    events = _stream_until_stop(
+        g, initial_state(user_id="u-review-infra") | {"messages": [HumanMessage(content="开始复习")]}, cfg
+    )
+    interrupts = [i for e in events if "__interrupt__" in e for i in e["__interrupt__"]]
+    assert len(interrupts) == 2
+    for i in interrupts:
+        g.invoke(Command(resume={i.id: "def f():\n    return 1"}), cfg)
+    st = g.get_state(cfg)
+    assert not st.next
+    assert "未计入学习记录" in st.values["messages"][-1].content
+    with store_mod.db() as conn:
+        assert conn.execute("SELECT COUNT(*) c FROM attempts WHERE user_id='u-review-infra'").fetchone()["c"] == 0
+    assert sorted(store_mod.due_reviews("u-review-infra")) == ["q_001", "q_002"]
+
+
 def test_guard_strips_code_in_graph_at_l1(isolated, monkeypatch):
     import app.graph as gm
 
@@ -246,3 +298,74 @@ def test_guard_strips_code_in_graph_at_l1(isolated, monkeypatch):
     last = st.values["messages"][-1]
     assert "print(i)" not in last.content
     assert "当前提示级别" in last.content
+
+
+def test_infra_failure_does_not_pollute_attempts_or_sm2(isolated, monkeypatch):
+    import app.graph as gm
+
+    monkeypatch.setattr(
+        gm, "run_student_code",
+        lambda code, cases, limit, **kw: sign_grade_result(
+            {"passed": False, "failed_cases": len(cases), "status": "unavailable",
+             "total": len(cases), "error": "Docker 不可用"}
+        ),
+    )
+    g = _graph()
+    cfg = {"configurable": {"thread_id": "t-infra"}}
+    events = _stream_until_stop(g, initial_state(user_id="u-infra") | {"messages": [HumanMessage(content="给我一道题")]}, cfg)
+    intr = next(e["__interrupt__"][0] for e in events if "__interrupt__" in e)
+    code = "def f():\n    return 1"
+    g.invoke(Command(resume={intr.id: code}), cfg)
+    st = g.get_state(cfg)
+    assert st.values["attempt_count"] == 0
+    assert st.values["active_quiz"] is not None
+    assert st.values["grade_result"]["status"] == "unavailable"
+    last = st.values["messages"][-1]
+    assert "不计入" in last.content and "下次复习" not in last.content
+    with store_mod.db() as conn:
+        assert conn.execute("SELECT COUNT(*) c FROM attempts WHERE user_id='u-infra'").fetchone()["c"] == 0
+        assert conn.execute("SELECT COUNT(*) c FROM reviews WHERE user_id='u-infra'").fetchone()["c"] == 0
+
+
+def test_attempt_count_rule_matches_readme(isolated, monkeypatch):
+    import app.graph as gm
+
+    monkeypatch.setattr(llm_mod, "invoke_json", lambda *a, **k: {"intent": "concept_qa"})
+    state = initial_state()
+    state.update({
+        "active_quiz": BY_ID["q_001"], "quiz_id": "q_001",
+        "user_query": "上一轮的问题", "messages": [HumanMessage(content="还是不会")],
+    })
+    out = gm.router(state)
+    assert out["attempt_count"] == 1
+    # same message again (already stored as user_query) does not double count
+    state.update({"attempt_count": 1, "user_query": "还是不会", "messages": [HumanMessage(content="还是不会")]})
+    out2 = gm.router(state)
+    assert out2["attempt_count"] == 1
+    # no active quiz: no count
+    state2 = initial_state()
+    state2.update({"messages": [HumanMessage(content="还是不会")]})
+    assert gm.router(state2)["attempt_count"] == 0
+
+
+def test_hint_level_three_prompt_has_no_not_yet_L3_contradiction(isolated, monkeypatch):
+    import app.graph as gm
+
+    captured = {}
+
+    def fake_invoke(system, user, role=None):
+        captured["system"] = system
+        return "代码讲解"
+
+    monkeypatch.setattr(llm_mod, "invoke_text", fake_invoke)
+    base = {
+        "active_quiz": BY_ID["q_001"], "quiz": BY_ID["q_001"], "restrict_code": True,
+        "intent": "concept_qa", "mode": "normal", "user_query": "这题怎么写",
+        "messages": [HumanMessage(content="这题怎么写")], "learner_profile": {}, "retrieved": [],
+    }
+    gm.generate({**base, "hint_level": 3})
+    assert "L3" in captured["system"]
+    assert "还没到 L3" not in captured["system"]
+    gm.generate({**base, "hint_level": 2})
+    assert "L2" in captured["system"]
+    assert "还没到 L3" not in captured["system"]

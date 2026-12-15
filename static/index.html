@@ -105,13 +105,9 @@ const NODE_ORDER = ["router","code_check","quiz_gen","review_prepare","retrieve"
 const NODE_LABEL = {router:"路由", code_check:"代码检查", quiz_gen:"出题", review_prepare:"准备复习", retrieve:"检索", hint_policy:"提示策略", generate:"生成", output_guard:"输出保护", wait_for_answer:"等待作答", review_one:"并行复习题", grade:"判分", memory_wr:"记忆", review_summary:"复习汇总"};
 
 let threadId = localStorage.getItem("ta_thread") || null;
-let userId = localStorage.getItem("ta_user") || null;
-if (!userId) {
-  userId = (window.crypto && crypto.randomUUID)
-    ? crypto.randomUUID()
-    : "u-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
-  localStorage.setItem("ta_user", userId);
-}
+// Identity is issued and signed by the server (HttpOnly cookie); the client
+// never chooses or sends user_id.  userId is only for display.
+let userId = null;
 let waiting = false;
 let interruptId = null;
 let currentQuiz = null;
@@ -437,7 +433,7 @@ async function sendText(text) {
   $("send").disabled = true;
   streamEl = null;
   const mode = $("assignment").checked ? "assignment" : "normal";
-  const body = { message: text, mode, thread_id: threadId, user_id: userId };
+  const body = { message: text, mode, thread_id: threadId };
   try {
     const resp = await fetch("/chat", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body) });
     await readSSE(resp, handleEvent);
@@ -457,7 +453,7 @@ async function sendResume() {
   $("input").value = "";
   $("resume").disabled = true;
   streamEl = null;
-  const body = { thread_id: threadId, answer, interrupt_id: submittedId, user_id: userId };
+  const body = { thread_id: threadId, answer, interrupt_id: submittedId };
   try {
     const resp = await fetch("/resume", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body) });
     await readSSE(resp, handleEvent);
@@ -485,7 +481,7 @@ $("new").addEventListener("click", () => {
 $("reviews").addEventListener("click", async () => {
   if (waiting) { addSystem("请先提交当前题目的答案"); return; }
   try {
-    const r = await fetch("/reviews?user_id=" + encodeURIComponent(userId)).then((r) => r.json());
+    const r = await fetch("/reviews").then((r) => r.json());
     const qs = r.questions || [];
     if (qs.length) {
       addSystem(`到期复习题：${qs.map((q) => q.title).join("、")}（开始复习；≥2 题时并行出题、逐题作答）`);
@@ -497,7 +493,7 @@ $("reviews").addEventListener("click", async () => {
 });
 $("usage").addEventListener("click", async () => {
   if (!threadId) { addSystem("还没有会话"); return; }
-  const u = await fetch("/usage/" + threadId + "?user_id=" + encodeURIComponent(userId)).then((r) => r.json());
+  const u = await fetch("/usage/" + threadId).then((r) => r.json());
   addSystem(`本会话 ${u.calls} 次调用，prompt ${u.prompt_tokens} tokens，completion ${u.completion_tokens} tokens`);
 });
 
@@ -517,15 +513,28 @@ $("chat").addEventListener("click", (e) => {
 });
 
 async function boot() {
-  $("user-pill").textContent = "user " + userId;
-  $("user-pill").title = "本地逻辑用户 ID（非登录鉴权）";
+  $("user-pill").title = "服务端签发的匿名会话身份（非账号登录）";
+  try {
+    const me = await fetch("/me").then((r) => r.json());
+    userId = me.user_id;
+    $("user-pill").textContent = "user " + userId.slice(0, 10) + "…";
+    $("user-pill").title = "服务端签发的匿名会话身份：" + userId;
+  } catch (e) { /* ignore */ }
   try {
     const h = await fetch("/health").then((r) => r.json());
     $("model-pill").textContent = h.model + " · " + (h.index.chunks || 0) + " chunks";
   } catch (e) { $("model-pill").textContent = "offline"; }
   if (threadId) {
     try {
-      const s = await fetch("/state/" + threadId + "?user_id=" + encodeURIComponent(userId)).then((r) => r.json());
+      const resp = await fetch("/state/" + threadId);
+      if (!resp.ok) {
+        // Thread missing or belongs to an older identity: start fresh.
+        threadId = null;
+        localStorage.removeItem("ta_thread");
+        addSystem("旧会话不可用或不属于当前身份，已为你创建新会话。");
+        return;
+      }
+      const s = await resp.json();
       for (const m of (s.messages || [])) {
         addMsg(m.role === "human" ? "user" : "ai", m.content);
       }

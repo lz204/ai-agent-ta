@@ -1,4 +1,10 @@
-"""Generate the 100-question retrieval evaluation set (gold chunk ids are stable)."""
+"""Generate the 100-question **dev** retrieval evaluation set.
+
+This set was used while choosing chunking/retrieval settings and is therefore
+not a clean generalization estimate (its questions often mirror section
+titles).  The frozen, separately authored held-out set is produced by
+``eval/make_heldout_set.py`` (``eval/qa_heldout.jsonl``).
+"""
 from __future__ import annotations
 
 import json
@@ -121,7 +127,8 @@ def main() -> None:
         missing = [g for g in gold if g not in chunks]
         if missing:
             raise SystemExit(f"missing gold {missing} for {question}")
-        rows.append({"id": f"qa_{i:03d}", "question": question, "gold_chunk_ids": gold, "topic": topic, "difficulty": diff})
+        rows.append({"id": f"qa_{i:03d}", "question": question, "gold_chunk_ids": gold, "topic": topic,
+                     "difficulty": diff, "split": "dev"})
     if len(rows) != 100:
         raise SystemExit(f"expected 100 questions, got {len(rows)}")
     OUT.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows), encoding="utf-8")

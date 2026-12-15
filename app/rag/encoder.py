@@ -39,7 +39,10 @@ class BGEM3Encoder:
         self.batch_size = batch_size
         self.tokenizer = AutoTokenizer.from_pretrained(str(self.dir))
         self.model = AutoModel.from_pretrained(str(self.dir)).to(self.device).eval()
-        self.sparse_linear = self._load_sparse_linear(self.dir, self.model.config.hidden_size)
+        # Keep the sparse head on the same device as the backbone, otherwise
+        # CUDA inference fails at `self.sparse_linear(out)` with a device
+        # mismatch (the head used to stay on CPU).
+        self.sparse_linear = self._load_sparse_linear(self.dir, self.model.config.hidden_size).to(self.device).eval()
         self.special_ids = {
             x
             for x in (
@@ -141,6 +144,11 @@ def get_encoder() -> BGEM3Encoder:
             if _encoder is None:
                 _encoder = BGEM3Encoder()
     return _encoder
+
+
+def encoder_loaded() -> bool:
+    """True once BGE-M3 is loaded (used by /ready and warm-up reporting)."""
+    return _encoder is not None
 
 
 def reset_encoder() -> None:

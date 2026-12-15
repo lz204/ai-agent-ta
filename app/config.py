@@ -53,13 +53,41 @@ class Settings:
     # Parallel Send review: how many due questions to ask in one batch.
     review_batch_size: int = field(default_factory=lambda: int(os.getenv("REVIEW_BATCH_SIZE", "3")))
     # grading sandbox
-    grade_image: str = field(default_factory=lambda: os.getenv("GRADE_IMAGE", "python:3.11-slim"))
+    # Pinned by digest so a retagged python:3.11-slim cannot silently change
+    # the grading environment. Update deliberately (and re-run tests) to bump.
+    grade_image: str = field(
+        default_factory=lambda: os.getenv(
+            "GRADE_IMAGE",
+            "python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34",
+        )
+    )
     grade_timeout_ms: int = field(default_factory=lambda: int(os.getenv("GRADE_TIMEOUT_MS", "10000")))
     grade_allow_subprocess: bool = field(
         default_factory=lambda: os.getenv("GRADE_ALLOW_SUBPROCESS", "0") == "1"
     )
     # eval
     eval_mode: bool = field(default_factory=lambda: os.getenv("EVAL_MODE", "0") == "1")
+    # Runtime protection: per-user sliding-window limit, concurrent stream cap,
+    # rolling 24h token budget, and maximum accepted message length.
+    rate_limit_per_minute: int = field(
+        default_factory=lambda: int(os.getenv("RATE_LIMIT_PER_MINUTE", "20"))
+    )
+    max_concurrent_streams_per_user: int = field(
+        default_factory=lambda: int(os.getenv("MAX_CONCURRENT_STREAMS_PER_USER", "2"))
+    )
+    token_budget_per_user: int = field(
+        default_factory=lambda: int(os.getenv("TOKEN_BUDGET_PER_USER", "200000"))
+    )
+    max_message_chars: int = field(
+        default_factory=lambda: int(os.getenv("MAX_MESSAGE_CHARS", "8000"))
+    )
+    # Model warm-up: loading BGE-M3 takes tens of seconds on CPU. Set
+    # WARMUP_MODELS=1 in deployed environments and use /ready as the probe.
+    warmup_models: bool = field(default_factory=lambda: os.getenv("WARMUP_MODELS", "0") == "1")
+    # Secure cookie flag should be 1 behind HTTPS.
+    cookie_secure: bool = field(default_factory=lambda: os.getenv("COOKIE_SECURE", "0") == "1")
+    checkpoint_backend: str = field(default_factory=lambda: os.getenv("CHECKPOINT_BACKEND", "sqlite"))
+    postgres_uri: str = field(default_factory=lambda: os.getenv("POSTGRES_URI", ""))
 
     @property
     def index_dir(self) -> Path:

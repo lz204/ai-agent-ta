@@ -80,8 +80,10 @@ CREATE TABLE IF NOT EXISTS token_usage (
     completion_tokens INTEGER,
     latency_ms REAL,
     thread_id TEXT,
+    user_id TEXT,
     created_at REAL NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_token_usage_user_created ON token_usage(user_id, created_at);
 """
 
 
@@ -94,14 +96,25 @@ def _conn() -> sqlite3.Connection:
     settings.ensure_dirs()
     conn = getattr(_local, "conn", None)
     if conn is None:
-        conn = sqlite3.connect(str(settings.db_path), check_same_thread=False)
+        conn = sqlite3.connect(str(settings.db_path), check_same_thread=False, timeout=15.0)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA busy_timeout=15000")
         conn.executescript(SCHEMA)
+        _migrate(conn)
         _local.conn = conn
         with _open_lock:
             _open_conns.add(conn)
     return conn
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Additive migrations for databases created before a schema change."""
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(token_usage)")}
+    if "user_id" not in cols:
+        conn.execute("ALTER TABLE token_usage ADD COLUMN user_id TEXT")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_token_usage_user_created ON token_usage(user_id, created_at)")
+    conn.commit()
 
 
 @contextmanager
@@ -306,21 +319,32 @@ def get_question(quiz_id: str) -> dict | None:
     return d
 
 
-def record_usage(rows: list[dict], thread_id: str = "") -> None:
+def record_usage(rows: list[dict], thread_id: str = "", user_id: str = "") -> None:
     now = time.time()
     with db() as conn:
         conn.executemany(
-            "INSERT INTO token_usage(model, role, prompt_tokens, completion_tokens, latency_ms, thread_id, created_at) "
-            "VALUES (?,?,?,?,?,?,?)",
+            "INSERT INTO token_usage(model, role, prompt_tokens, completion_tokens, latency_ms, thread_id, user_id, created_at) "
+            "VALUES (?,?,?,?,?,?,?,?)",
             [
                 (
                     r.get("model", ""), r.get("role", ""), int(r.get("prompt_tokens", 0)),
                     int(r.get("completion_tokens", 0)), float(r.get("latency_ms", 0.0)),
-                    thread_id, now,
+                    thread_id, user_id, now,
                 )
                 for r in rows
             ],
         )
+
+
+def tokens_used_since(user_id: str, since: float) -> int:
+    """Total prompt+completion tokens for one user since a unix timestamp."""
+    with db() as conn:
+        row = conn.execute(
+            "SELECT COALESCE(SUM(prompt_tokens),0) + COALESCE(SUM(completion_tokens),0) AS t "
+            "FROM token_usage WHERE user_id=? AND created_at>=?",
+            (user_id, since),
+        ).fetchone()
+    return int(row["t"] or 0)
 
 
 def usage_summary(thread_id: str | None = None) -> dict:

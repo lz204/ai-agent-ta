@@ -1,0 +1,36 @@
+{"id": "ho_001", "question": "默认参数写成空列表为什么会被多次调用共享？", "gold_chunk_ids": ["13-coding-practice#0007"], "topic": "编码", "difficulty": 1, "split": "heldout"}
+{"id": "ho_002", "question": "用 copy.copy 复制二维列表，改里层为什么原列表也变了？", "gold_chunk_ids": ["01-python-basics#0002"], "topic": "Python 基础", "difficulty": 2, "split": "heldout"}
+{"id": "ho_003", "question": "读写文本文件时为什么建议明确写 encoding='utf-8'？", "gold_chunk_ids": ["01-python-basics#0003"], "topic": "Python 基础", "difficulty": 1, "split": "heldout"}
+{"id": "ho_004", "question": "生成一百万个数平方时，生成器表达式为什么省内存？", "gold_chunk_ids": ["01-python-basics#0004"], "topic": "Python 基础", "difficulty": 1, "split": "heldout"}
+{"id": "ho_005", "question": "nonlocal 只能用在什么样的外层变量上？", "gold_chunk_ids": ["02-python-functions#0001"], "topic": "函数与作用域", "difficulty": 2, "split": "heldout"}
+{"id": "ho_006", "question": "for 循环里创建多个闭包，为什么调用时看到的都是最后一个值？", "gold_chunk_ids": ["02-python-functions#0003"], "topic": "函数与作用域", "difficulty": 2, "split": "heldout"}
+{"id": "ho_007", "question": "装饰器没加 functools.wraps 时，被包装函数会丢什么信息？", "gold_chunk_ids": ["02-python-functions#0005"], "topic": "函数与作用域", "difficulty": 2, "split": "heldout"}
+{"id": "ho_008", "question": "@property 常拿来做哪类校验或兼容？", "gold_chunk_ids": ["03-python-oop-exceptions#0001"], "topic": "面向对象", "difficulty": 1, "split": "heldout"}
+{"id": "ho_009", "question": "dataclass 的 frozen=True 为什么仍不能保证字段内容不可变？", "gold_chunk_ids": ["03-python-oop-exceptions#0002"], "topic": "面向对象", "difficulty": 2, "split": "heldout"}
+{"id": "ho_010", "question": "try/except 后面的 else 和 finally 分别在什么时候执行？", "gold_chunk_ids": ["03-python-oop-exceptions#0003"], "topic": "异常", "difficulty": 2, "split": "heldout"}
+{"id": "ho_011", "question": "用 @contextmanager 写事务时，__exit__ 返回真值会有什么后果？", "gold_chunk_ids": ["03-python-oop-exceptions#0005"], "topic": "上下文管理器", "difficulty": 2, "split": "heldout"}
+{"id": "ho_012", "question": "多进程、多线程、asyncio 分别更适合什么任务？", "gold_chunk_ids": ["04-python-async#0001"], "topic": "并发", "difficulty": 2, "split": "heldout"}
+{"id": "ho_013", "question": "协程函数调用后不会立刻执行，asyncio.run 负责哪些事情？", "gold_chunk_ids": ["04-python-async#0002"], "topic": "异步", "difficulty": 1, "split": "heldout"}
+{"id": "ho_014", "question": "在协程里直接调用同步 HTTP 或文件 IO 会阻塞什么？怎么处理？", "gold_chunk_ids": ["04-python-async#0003"], "topic": "异步", "difficulty": 2, "split": "heldout"}
+{"id": "ho_015", "question": "asyncio.wait_for 超时和 TaskGroup 子任务失败时的行为有什么不同？", "gold_chunk_ids": ["04-python-async#0004"], "topic": "异步", "difficulty": 2, "split": "heldout"}
+{"id": "ho_016", "question": "gather(return_exceptions=True) 里怎么区分普通异常和 CancelledError？", "gold_chunk_ids": ["04-python-async#0005"], "topic": "异步", "difficulty": 2, "split": "heldout"}
+{"id": "ho_017", "question": "LangChain 的 Chain 和 Agent 最根本的流程控制差异是什么？", "gold_chunk_ids": ["05-langchain-agent#0001"], "topic": "LangChain", "difficulty": 1, "split": "heldout"}
+{"id": "ho_018", "question": "ReAct 和 Plan-and-Execute 分别适合什么长度的任务？", "gold_chunk_ids": ["05-langchain-agent#0002"], "topic": "LangChain", "difficulty": 2, "split": "heldout"}
+{"id": "ho_019", "question": "模型返回多个 tool_calls 时客户端要怎样执行并回传？", "gold_chunk_ids": ["05-langchain-agent#0004"], "topic": "LangChain", "difficulty": 2, "split": "heldout"}
+{"id": "ho_020", "question": "Agent 循环调用同一工具、幻觉工具参数分别怎么兜底？", "gold_chunk_ids": ["05-langchain-agent#0005"], "topic": "LangChain", "difficulty": 2, "split": "heldout"}
+{"id": "ho_021", "question": "add_conditional_edges 的路由函数返回值如何映射到下一个节点？", "gold_chunk_ids": ["06-langgraph-core#0003"], "topic": "LangGraph", "difficulty": 1, "split": "heldout"}
+{"id": "ho_022", "question": "interrupt 恢复时为什么包含它的节点会重新执行？副作用要注意什么？", "gold_chunk_ids": ["06-langgraph-core#0005"], "topic": "LangGraph", "difficulty": 2, "split": "heldout"}
+{"id": "ho_023", "question": "子图作为父图节点时，从子图跳回父图要传什么命令？", "gold_chunk_ids": ["06-langgraph-core#0007"], "topic": "LangGraph", "difficulty": 2, "split": "heldout"}
+{"id": "ho_024", "question": "RRF 为什么不需要校准 dense 与 sparse 两路分数的量纲？", "gold_chunk_ids": ["07-rag-hybrid#0003"], "topic": "RAG", "difficulty": 1, "split": "heldout"}
+{"id": "ho_025", "question": "Cross-encoder rerank 为什么不能像 embedding 一样离线建索引？", "gold_chunk_ids": ["07-rag-hybrid#0004"], "topic": "RAG", "difficulty": 2, "split": "heldout"}
+{"id": "ho_026", "question": "语料只有 100 个 chunk 时为什么不上向量数据库？", "gold_chunk_ids": ["07-rag-hybrid#0005"], "topic": "RAG", "difficulty": 2, "split": "heldout"}
+{"id": "ho_027", "question": "查询改写多了一次 LLM 调用，应该用什么指标判断要不要保留？", "gold_chunk_ids": ["08-rag-evaluation#0001"], "topic": "RAG", "difficulty": 2, "split": "heldout"}
+{"id": "ho_028", "question": "模型回答里引用了检索集合之外的编号，后处理怎么拦？", "gold_chunk_ids": ["08-rag-evaluation#0002"], "topic": "RAG", "difficulty": 2, "split": "heldout"}
+{"id": "ho_029", "question": "MCP 的 Host、Client、Server 三个角色分别负责什么？", "gold_chunk_ids": ["09-mcp#0001"], "topic": "MCP", "difficulty": 1, "split": "heldout"}
+{"id": "ho_030", "question": "设计一个好用的工具定义时，名字和描述要注意什么？", "gold_chunk_ids": ["09-mcp#0003"], "topic": "MCP", "difficulty": 1, "split": "heldout"}
+{"id": "ho_031", "question": "要求模型输出 JSON 之后，代码还需要做哪些校验？", "gold_chunk_ids": ["10-prompt-engineering#0001"], "topic": "Prompt", "difficulty": 1, "split": "heldout"}
+{"id": "ho_032", "question": "为什么系统提示词不能当作防提示注入的安全边界？", "gold_chunk_ids": ["10-prompt-engineering#0003"], "topic": "Prompt", "difficulty": 2, "split": "heldout"}
+{"id": "ho_033", "question": "显式状态机相比隐式 Agent 循环解决了哪些工程问题？", "gold_chunk_ids": ["11-state-machine-engineering#0001"], "topic": "状态机", "difficulty": 2, "split": "heldout"}
+{"id": "ho_034", "question": "审批型 interrupt 和等待输入型 interrupt 的恢复载荷有什么不同？", "gold_chunk_ids": ["11-state-machine-engineering#0002"], "topic": "状态机", "difficulty": 2, "split": "heldout"}
+{"id": "ho_035", "question": "检索评测中把 gold 为空的题算进分母会带来什么问题？", "gold_chunk_ids": ["14-retrieval-eval-design#0005"], "topic": "评测", "difficulty": 2, "split": "heldout"}
+{"id": "ho_036", "question": "执行不可信代码为什么不能只依赖 AST 黑名单？", "gold_chunk_ids": ["15-python-engineering#0006"], "topic": "工程", "difficulty": 1, "split": "heldout"}

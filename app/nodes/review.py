@@ -20,7 +20,12 @@ from langgraph.types import interrupt
 
 from app.memory import store
 from app.nodes.code_check import extract_code
-from app.nodes.grade_runner import run_student_code
+from app.nodes.grade_runner import (
+    is_infra_failure,
+    run_student_code,
+    sign_grade_result,
+    verify_grade_result,
+)
 
 # record_attempt does read-modify-write on the learner profile.  Parallel review
 # branches run in threads, so serialize the memory update to avoid lost updates.
@@ -75,28 +80,38 @@ def review_grade(state: ReviewState) -> dict:
     q = state.get("rb_quiz") or {}
     code = state.get("rb_code") or ""
     if not code.strip():
-        result = {
+        result = sign_grade_result({
             "passed": False,
             "failed_cases": len(q.get("test_cases", [])),
+            "total": len(q.get("test_cases", [])),
             "status": "no_code",
             "error": "没有提交可执行代码",
-        }
+        })
     else:
         result = run_student_code(code, q.get("test_cases", []), int(q.get("time_limit_ms", 1000)))
+    if not verify_grade_result(result):
+        result = sign_grade_result({
+            "passed": False,
+            "failed_cases": len(q.get("test_cases", [])),
+            "total": len(q.get("test_cases", [])),
+            "status": "protocol_error",
+            "error": "判分结果签名校验失败，已拒绝",
+        })
     result = dict(result)
     result["status"] = result.get("status", "ok")
     result["passed"] = bool(result.get("passed")) and result.get("status") in {"ok", "ok_unsafe_subprocess"}
     return {"rb_result": result}
 
 
-def _result_text(result: dict, interval_days: float) -> str:
-    if result.get("status") == "unavailable":
-        text = "暂时无法判分（判分容器不可用），本次不计为通过。"
-    elif result.get("status") == "timeout":
+def _result_text(result: dict, interval_days: float | None) -> str:
+    status = result.get("status")
+    if status in {"unavailable", "error", "invalid", "infra_timeout", "output_limit", "protocol_error"}:
+        text = f"判分未完成（{result.get('error') or status}），本次不计入学习记录。"
+    elif status == "timeout":
         text = "判分超时：代码可能进入了死循环或复杂度过高。"
-    elif result.get("status") == "output_limit":
-        text = "判分中止：输出超过限制。"
-    elif result.get("status") in {"rejected", "no_code", "invalid"}:
+    elif status == "student_error":
+        text = f"学生代码执行失败：{result.get('error', '')}"
+    elif status in {"rejected", "no_code"}:
         text = f"判分前检查未通过：{result.get('error', '')}"
     elif result.get("passed"):
         text = "判分通过"
@@ -119,21 +134,26 @@ def review_memory(state: ReviewState) -> dict:
     result = state.get("rb_result") or {}
     user_id = state.get("rb_user_id") or "default"
     passed = bool(result.get("passed"))
-    with _MEMORY_LOCK:
-        store.record_attempt(
-            user_id,
-            q,
-            passed,
-            int(result.get("failed_cases", 0) or 0),
-            str(result.get("error") or ""),
-            state.get("rb_code") or "",
-            topic=q.get("topic") or "general",
-        )
-        rev = store.schedule_review(user_id, q.get("quiz_id", ""), passed)
-    content = _result_text(result, float(rev["interval_days"]))
+    infra = is_infra_failure(result)
+    rev = None
+    if not infra:
+        with _MEMORY_LOCK:
+            store.record_attempt(
+                user_id,
+                q,
+                passed,
+                int(result.get("failed_cases", 0) or 0),
+                str(result.get("error") or ""),
+                state.get("rb_code") or "",
+                topic=q.get("topic") or "general",
+            )
+            rev = store.schedule_review(user_id, q.get("quiz_id", ""), passed)
+    interval = rev["interval_days"] if rev else None
+    content = _result_text(result, interval)
+    suffix = f"（下次复习：{interval} 天后）" if interval is not None else "（未计入复习计划）"
     return {
         "messages": [AIMessage(
-            content=f"【{q.get('title') or q.get('quiz_id')}】{content}（下次复习：{rev['interval_days']} 天后）",
+            content=f"【{q.get('title') or q.get('quiz_id')}】{content}{suffix}",
             id=f"rv-{uuid.uuid4().hex[:10]}",
         )],
         "review_results": [
@@ -145,7 +165,8 @@ def review_memory(state: ReviewState) -> dict:
                 "failed_cases": int(result.get("failed_cases", 0) or 0),
                 "status": result.get("status", ""),
                 "error": str(result.get("error") or ""),
-                "interval_days": rev["interval_days"],
+                "recorded": not infra,
+                "interval_days": interval,
                 "content": content,
             }
         ]

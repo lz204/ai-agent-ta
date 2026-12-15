@@ -14,3 +14,6 @@ httpx==0.28.1
 pytest==9.2.0
 # 可选：RAGAS 评测（体积较大，含 datasets；与当前 transformers 组合可能存在版本约束，安装前先 pip install --dry-run ragas）
 # ragas==0.4.4
+# 多进程部署可选（SQLite checkpointer 只适合单进程；app 数据存储仍需迁移到共享数据库）：
+# langgraph-checkpoint-postgres
+# psycopg[binary]

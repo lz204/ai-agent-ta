@@ -1,0 +1,6 @@
+{
+  "split": "heldout",
+  "count": 36,
+  "frozen": true,
+  "note": "Authored after tuning; never used to choose retrieval settings. Same knowledge base and author as dev."
+}

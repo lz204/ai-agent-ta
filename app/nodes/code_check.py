@@ -22,11 +22,11 @@ class CodeCheckState(TypedDict, total=False):
 
 
 def extract_code(text: str) -> str:
-    import re
+    from app.nodes.output_guard import extract_code_blocks
 
-    m = re.search(r"```(?:python)?\s*\n(.*?)```", text, re.S)
-    if m:
-        return m.group(1)
+    blocks = extract_code_blocks(text)
+    if blocks:
+        return blocks[0]
     return text
 
 

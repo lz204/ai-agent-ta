@@ -10,7 +10,9 @@ Graph (happy paths):
 Security/constraint rules:
 - ``restrict_code`` is computed by router: assignment mode or an active quiz.
 - hint_policy is the only place hint_level changes; output_guard is deterministic.
-- attempt_count increments only in grade (same quiz_id), never in wait_for_answer.
+- attempt_count: reset on a new quiz; +1 for a new "还是不会/没思路" message on an
+  active quiz (router) and +1 for every non-infrastructure grade attempt;
+  never in wait_for_answer and never for infrastructure failures.
 """
 from __future__ import annotations
 
@@ -26,7 +28,13 @@ from langgraph.types import Send, interrupt
 from app.config import settings
 from app.memory import store
 from app.nodes.code_check import build_code_check_subgraph, extract_code
-from app.nodes.grade_runner import run_student_code, validate_quiz
+from app.nodes.grade_runner import (
+    is_infra_failure,
+    run_student_code,
+    sign_grade_result,
+    validate_quiz,
+    verify_grade_result,
+)
 from app.nodes.output_guard import output_guard
 from app.nodes.review import build_review_subgraph
 from app.questions import BY_ID, pick_question, public_quiz
@@ -337,13 +345,22 @@ def review_summary(state: TAState) -> dict:
     ]
     order = {q.get("quiz_id"): i for i, q in enumerate(state.get("review_quizzes") or [])}
     results.sort(key=lambda r: order.get(r.get("quiz_id"), 99))
-    passed_n = sum(1 for r in results if r.get("passed"))
-    lines = [f"本轮复习完成：{len(results)} 题，通过 {passed_n} 题。"]
+    recorded = [r for r in results if r.get("recorded", True)]
+    skipped = len(results) - len(recorded)
+    passed_n = sum(1 for r in recorded if r.get("passed"))
+    lines = [f"本轮复习完成：{len(results)} 题，通过 {passed_n} 题。" + (
+        f"（其中 {skipped} 题因判分未完成，未计入学习记录）" if skipped else ""
+    )]
     for i, r in enumerate(results, 1):
-        tag = "通过" if r.get("passed") else "未通过"
+        if r.get("recorded", True):
+            tag = "通过" if r.get("passed") else "未通过"
+            tail = f"下次复习：{r.get('interval_days', 1)} 天后。"
+        else:
+            tag = "未完成判分，未计入学习记录"
+            tail = ""
         lines.append(
             f"{i}. {r.get('title') or r.get('quiz_id')}（{r.get('quiz_id')}）：{tag}；"
-            f"{r.get('content', '')}；下次复习：{r.get('interval_days', 1)} 天后。"
+            f"{r.get('content', '')}；{tail}"
         )
     if not results:
         lines.append("没有收到已提交的作答，未写入复习记录。")
@@ -411,9 +428,16 @@ def generate(state: TAState) -> dict:
     active_q = state.get("active_quiz") or state.get("quiz") or {}
     quiz_note = ""
     if state.get("restrict_code") and active_q:
+        if level >= 3:
+            level_note = "当前提示级别为 L3（代码级），可以给出完整代码并逐行讲解。"
+        else:
+            level_note = (
+                f"当前提示级别为 L{level}（{'作业模式封顶 L2' if state.get('mode') == 'assignment' else '尚未到 L3'}），"
+                "不得给出可直接运行的完整代码。"
+            )
         quiz_note = (
             f"\n当前正在做的题目（{active_q.get('quiz_id')}）：{active_q.get('title')}\n"
-            f"{active_q.get('prompt')}\n学生需要提交的是函数实现，但目前还没到 L3。"
+            f"{active_q.get('prompt')}\n学生需要提交的是函数实现。{level_note}"
         )
     weak = "、".join(profile.get("weak_topics", [])[:5])
     system = (
@@ -461,14 +485,31 @@ def grade(state: TAState) -> dict:
     q = state.get("quiz") or state.get("active_quiz") or {}
     code = state.get("student_code") or ""
     if not code.strip():
-        result = {"passed": False, "failed_cases": len(q.get("test_cases", [])), "status": "no_code", "error": "没有提交可执行代码"}
+        result = sign_grade_result({
+            "passed": False,
+            "failed_cases": len(q.get("test_cases", [])),
+            "total": len(q.get("test_cases", [])),
+            "status": "no_code",
+            "error": "没有提交可执行代码",
+        })
     else:
         result = run_student_code(code, q.get("test_cases", []), int(q.get("time_limit_ms", 1000)))
+    if not verify_grade_result(result):
+        result = sign_grade_result({
+            "passed": False,
+            "failed_cases": len(q.get("test_cases", [])),
+            "total": len(q.get("test_cases", [])),
+            "status": "protocol_error",
+            "error": "判分结果签名校验失败，已拒绝",
+        })
     result = dict(result)
     result["status"] = result.get("status", "ok")
     passed = bool(result.get("passed")) and result.get("status") in {"ok", "ok_unsafe_subprocess"}
     result["passed"] = passed
-    attempt = int(state.get("attempt_count", 0) or 0) + 1
+    # Infrastructure failures must not consume an attempt or unlock hints.
+    attempt = int(state.get("attempt_count", 0) or 0)
+    if not is_infra_failure(result):
+        attempt += 1
     return {"grade_result": result, "attempt_count": attempt}
 
 
@@ -477,6 +518,21 @@ def memory_wr(state: TAState) -> dict:
     result = state.get("grade_result") or {}
     passed = bool(result.get("passed")) and result.get("status") in {"ok", "ok_unsafe_subprocess"}
     user_id = state.get("user_id") or "default"
+    profile = state.get("learner_profile") or store.get_profile(user_id)
+    if is_infra_failure(result):
+        # Docker unavailable / grader failure / protocol error: do not pollute
+        # attempts, mistakes or the SM-2 schedule.
+        reason = result.get("error") or result.get("status") or "未知错误"
+        content = (
+            f"判分未完成（{reason}）。这是判分环境问题，**本次不计入尝试、错题与复习计划**。\n"
+            "你的当前题目仍在，请稍后重新提交；或换一道题。"
+        )
+        return {
+            "messages": [AIMessage(content=content, id=f"grade-{uuid.uuid4().hex[:10]}")],
+            "learner_profile": profile,
+            "active_quiz": state.get("active_quiz"),
+            "restrict_code": state.get("restrict_code", False),
+        }
     store.record_attempt(
         user_id, q, passed, int(result.get("failed_cases", 0) or 0),
         str(result.get("error") or ""), state.get("student_code") or "",
@@ -490,14 +546,14 @@ def memory_wr(state: TAState) -> dict:
         )
     else:
         status = result.get("status")
-        if status == "unavailable":
-            content = "暂时无法判分（判分容器不可用），本次不计为通过。"
-        elif status == "timeout":
+        if status == "timeout":
             content = "判分超时：你的代码可能进入了死循环或复杂度过高。"
-        elif status == "output_limit":
-            content = "判分中止：输出超过限制。"
         elif status == "rejected":
             content = f"判分前检查未通过：{result.get('error', '')}"
+        elif status == "student_error":
+            content = f"学生代码执行失败：{result.get('error', '')}"
+        elif status == "no_code":
+            content = "没有提交可执行代码。"
         else:
             content = "判分未通过 ❌ " + (
                 f"失败用例数：{result.get('failed_cases', 0)}；" if result.get("failed_cases") else ""
@@ -552,25 +608,60 @@ def build_graph():
 
 
 _compiled = None
+_pg_stack = None
 
 
 def get_graph():
-    """Compiled graph with SQLite checkpointer (process-wide)."""
-    global _compiled
+    """Compiled graph (process-wide). SQLite checkpointer by default.
+
+    SQLite is for a single process.  For multi-worker deployments set
+    ``CHECKPOINT_BACKEND=postgres`` + ``POSTGRES_URI`` and install
+    ``langgraph-checkpoint-postgres`` / ``psycopg[binary]`` (the memory store
+    also needs a shared database; see README multi-process notes).
+    """
+    global _compiled, _pg_stack
     if _compiled is None:
-        import sqlite3
-
-        from langgraph.checkpoint.sqlite import SqliteSaver
-
         settings.ensure_dirs()
-        conn = sqlite3.connect(str(settings.checkpoint_path), check_same_thread=False)
-        saver = SqliteSaver(conn)
-        _compiled = build_graph().compile(checkpointer=saver)
+        if settings.checkpoint_backend.lower() == "postgres":
+            from contextlib import ExitStack
+
+            if not settings.postgres_uri:
+                raise RuntimeError("CHECKPOINT_BACKEND=postgres requires POSTGRES_URI")
+            try:
+                from langgraph.checkpoint.postgres import PostgresSaver
+            except ImportError as exc:  # pragma: no cover - optional dependency
+                raise RuntimeError(
+                    "Postgres checkpoint backend requires langgraph-checkpoint-postgres and psycopg[binary]"
+                ) from exc
+            stack = ExitStack()
+            saver = stack.enter_context(PostgresSaver.from_conn_string(settings.postgres_uri))
+            try:
+                saver.setup()
+            except Exception:
+                stack.close()
+                raise
+            _pg_stack = stack
+            _compiled = build_graph().compile(checkpointer=saver)
+        else:
+            import sqlite3
+
+            from langgraph.checkpoint.sqlite import SqliteSaver
+
+            conn = sqlite3.connect(str(settings.checkpoint_path), check_same_thread=False, timeout=15.0)
+            conn.execute("PRAGMA busy_timeout=15000")
+            saver = SqliteSaver(conn)
+            _compiled = build_graph().compile(checkpointer=saver)
     return _compiled
 
 
 def reset_graph() -> None:
-    global _compiled
+    global _compiled, _pg_stack
+    if _pg_stack is not None:
+        try:
+            _pg_stack.close()
+        except Exception:
+            pass
+        _pg_stack = None
     _compiled = None
 
 

@@ -1,0 +1,218 @@
+{
+  "ho_001": [
+    "默认参数写成空列表为什么会被多次调用共享？",
+    "Python 默认参数 空列表 多次调用 共享",
+    "默认参数 可变对象 空列表 为什么共享",
+    "Python 函数默认参数 可变对象 陷阱"
+  ],
+  "ho_002": [
+    "用 copy.copy 复制二维列表，改里层为什么原列表也变了？",
+    "copy.copy 复制二维列表 修改内层 原列表也变了",
+    "Python copy.copy 浅拷贝 二维列表 嵌套列表 修改影响原列表",
+    "copy.copy 二维列表 浅拷贝 内层列表 共享引用"
+  ],
+  "ho_003": [
+    "读写文本文件时为什么建议明确写 encoding='utf-8'？",
+    "读写文本文件 明确指定 encoding='utf-8' 原因",
+    "Python open 文本文件 encoding 默认值 平台差异",
+    "为什么建议显式指定 UTF-8 编码 文本文件读写"
+  ],
+  "ho_004": [
+    "生成一百万个数平方时，生成器表达式为什么省内存？",
+    "生成器表达式 生成一百万个数平方 为什么省内存",
+    "Python 生成器表达式 内存占用 惰性求值",
+    "generator expression memory efficiency lazy evaluation"
+  ],
+  "ho_005": [
+    "nonlocal 只能用在什么样的外层变量上？",
+    "nonlocal 只能用于什么样的外层变量",
+    "nonlocal 外层变量 条件 限制",
+    "Python nonlocal 绑定 外层作用域 变量"
+  ],
+  "ho_006": [
+    "for 循环里创建多个闭包，为什么调用时看到的都是最后一个值？",
+    "for 循环 创建多个闭包 调用时都是最后一个值 原因",
+    "循环中闭包捕获变量 最后值 问题",
+    "JavaScript for 循环 闭包 变量捕获 最后一个值"
+  ],
+  "ho_007": [
+    "装饰器没加 functools.wraps 时，被包装函数会丢什么信息？",
+    "装饰器 未使用 functools.wraps 丢失哪些函数信息",
+    "functools.wraps 作用 被包装函数 元信息 丢失",
+    "Python 装饰器 不加 wraps __name__ __doc__ 丢失"
+  ],
+  "ho_008": [
+    "@property 常拿来做哪类校验或兼容？",
+    "@property 常见用途 校验 兼容",
+    "@property 用于数据校验 兼容性",
+    "Python @property 校验 兼容 场景"
+  ],
+  "ho_009": [
+    "dataclass 的 frozen=True 为什么仍不能保证字段内容不可变？",
+    "dataclass frozen=True 字段内容不可变 原因",
+    "Python dataclass frozen=True 浅不可变 可变对象",
+    "dataclass frozen 为什么不能保证字段内容不可变"
+  ],
+  "ho_010": [
+    "try/except 后面的 else 和 finally 分别在什么时候执行？",
+    "Python try except else finally 执行时机",
+    "try except 中 else 什么时候执行",
+    "finally 什么时候执行 Python 异常处理"
+  ],
+  "ho_011": [
+    "用 @contextmanager 写事务时，__exit__ 返回真值会有什么后果？",
+    "@contextmanager 事务 __exit__ 返回真值 后果",
+    "contextmanager __exit__ 返回 True 异常被吞掉",
+    "Python contextmanager 事务 __exit__ 返回值 影响"
+  ],
+  "ho_012": [
+    "多进程、多线程、asyncio 分别更适合什么任务？",
+    "多进程 多线程 asyncio 适用场景 对比",
+    "Python 多进程 多线程 asyncio 适合什么任务",
+    "多进程 多线程 协程 各自适用场景"
+  ],
+  "ho_013": [
+    "协程函数调用后不会立刻执行，asyncio.run 负责哪些事情？",
+    "asyncio.run 负责哪些事情",
+    "asyncio.run 的作用 协程 事件循环",
+    "协程函数调用后不会立刻执行 asyncio.run"
+  ],
+  "ho_014": [
+    "在协程里直接调用同步 HTTP 或文件 IO 会阻塞什么？怎么处理？",
+    "协程中直接调用同步 HTTP 或文件 IO 会阻塞什么",
+    "协程 同步 HTTP 文件 IO 阻塞 事件循环 线程",
+    "协程 同步 IO 阻塞 处理方法"
+  ],
+  "ho_015": [
+    "asyncio.wait_for 超时和 TaskGroup 子任务失败时的行为有什么不同？",
+    "asyncio.wait_for 超时 行为 TaskGroup 子任务失败 区别",
+    "asyncio.wait_for timeout vs TaskGroup child task failure behavior",
+    "Python asyncio wait_for 超时 取消 TaskGroup 异常传播"
+  ],
+  "ho_016": [
+    "gather(return_exceptions=True) 里怎么区分普通异常和 CancelledError？",
+    "asyncio.gather return_exceptions=True 区分普通异常 CancelledError",
+    "gather return_exceptions CancelledError 判断",
+    "asyncio gather return_exceptions 异常类型 区分"
+  ],
+  "ho_017": [
+    "LangChain 的 Chain 和 Agent 最根本的流程控制差异是什么？",
+    "LangChain Chain Agent 流程控制 根本差异",
+    "LangChain Chain 与 Agent 控制流 区别",
+    "LangChain Agent Chain 执行流程 对比"
+  ],
+  "ho_018": [
+    "ReAct 和 Plan-and-Execute 分别适合什么长度的任务？",
+    "ReAct 适合什么长度的任务",
+    "Plan-and-Execute 适合什么长度的任务",
+    "ReAct 与 Plan-and-Execute 任务长度 适用场景 对比"
+  ],
+  "ho_019": [
+    "模型返回多个 tool_calls 时客户端要怎样执行并回传？",
+    "模型返回多个 tool_calls 客户端如何执行并回传",
+    "多个 tool_calls 并行执行 结果回传 客户端",
+    "tool_calls 批量调用 客户端处理 返回结果"
+  ],
+  "ho_020": [
+    "Agent 循环调用同一工具、幻觉工具参数分别怎么兜底？",
+    "Agent 循环调用同一工具 兜底 处理",
+    "Agent 幻觉工具参数 兜底 校验",
+    "Agent 重复调用同一工具 幻觉参数 防护"
+  ],
+  "ho_021": [
+    "add_conditional_edges 的路由函数返回值如何映射到下一个节点？",
+    "add_conditional_edges 路由函数 返回值 映射 下一个节点",
+    "add_conditional_edges routing function return value next node mapping",
+    "LangGraph add_conditional_edges 条件边 路由 返回值 节点映射"
+  ],
+  "ho_022": [
+    "interrupt 恢复时为什么包含它的节点会重新执行？副作用要注意什么？",
+    "interrupt 恢复 节点 重新执行 原因",
+    "interrupt 恢复 副作用 注意事项",
+    "interrupt 恢复 包含节点 重执行 幂等性"
+  ],
+  "ho_023": [
+    "子图作为父图节点时，从子图跳回父图要传什么命令？",
+    "子图作为父图节点 从子图跳回父图 命令",
+    "子图节点 返回父图 传什么命令",
+    "子图 跳回父图 命令 参数"
+  ],
+  "ho_024": [
+    "RRF 为什么不需要校准 dense 与 sparse 两路分数的量纲？",
+    "RRF 为什么不需要校准 dense 与 sparse 分数",
+    "RRF 融合 dense sparse 分数 量纲 校准",
+    "Reciprocal Rank Fusion 为什么基于排名而非分数"
+  ],
+  "ho_025": [
+    "Cross-encoder rerank 为什么不能像 embedding 一样离线建索引？",
+    "Cross-encoder rerank 为什么不能像 embedding 一样离线建索引",
+    "Cross-encoder 无法离线建索引的原因",
+    "Cross-encoder rerank 与 embedding 离线索引 区别"
+  ],
+  "ho_026": [
+    "语料只有 100 个 chunk 时为什么不上向量数据库？",
+    "100 个 chunk 为什么不用向量数据库",
+    "小规模语料 100 chunk 向量数据库 必要性",
+    "chunk 数量少 向量检索 替代方案"
+  ],
+  "ho_027": [
+    "查询改写多了一次 LLM 调用，应该用什么指标判断要不要保留？",
+    "查询改写 额外 LLM 调用 评估指标 是否保留",
+    "query rewriting LLM call 评估指标 保留 判断",
+    "查询改写 收益 成本 指标 判断 是否值得"
+  ],
+  "ho_028": [
+    "模型回答里引用了检索集合之外的编号，后处理怎么拦？",
+    "模型回答引用检索集合之外的编号 后处理拦截",
+    "回答引用未检索到的编号 后处理校验",
+    "RAG 引用编号越界 后处理过滤"
+  ],
+  "ho_029": [
+    "MCP 的 Host、Client、Server 三个角色分别负责什么？",
+    "MCP Host Client Server 角色 职责",
+    "MCP Host 负责什么",
+    "MCP Client Server 分别负责什么"
+  ],
+  "ho_030": [
+    "设计一个好用的工具定义时，名字和描述要注意什么？",
+    "工具定义 名称 描述 设计 注意事项",
+    "工具命名 描述 编写 最佳实践",
+    "tool definition name description best practices"
+  ],
+  "ho_031": [
+    "要求模型输出 JSON 之后，代码还需要做哪些校验？",
+    "模型输出 JSON 后 代码 校验 哪些内容",
+    "LLM 输出 JSON 校验 字段 类型 结构",
+    "JSON 输出 校验 必填字段 格式 合法性"
+  ],
+  "ho_032": [
+    "为什么系统提示词不能当作防提示注入的安全边界？",
+    "系统提示词 为什么不能作为防提示注入的安全边界",
+    "提示注入 系统提示词 安全边界 局限性",
+    "prompt injection system prompt security boundary 为什么无效"
+  ],
+  "ho_033": [
+    "显式状态机相比隐式 Agent 循环解决了哪些工程问题？",
+    "显式状态机 相比 隐式 Agent 循环 工程问题",
+    "显式状态机 Agent 循环 优势",
+    "状态机 替代 Agent 循环 工程实践"
+  ],
+  "ho_034": [
+    "审批型 interrupt 和等待输入型 interrupt 的恢复载荷有什么不同？",
+    "审批型 interrupt 恢复载荷 与 等待输入型 interrupt 恢复载荷 区别",
+    "approval interrupt resume payload vs input-wait interrupt resume payload",
+    "interrupt 恢复载荷 类型 审批 等待输入"
+  ],
+  "ho_035": [
+    "检索评测中把 gold 为空的题算进分母会带来什么问题？",
+    "检索评测 gold 为空 计入分母 问题",
+    "检索评测 空 gold 分母 指标 影响",
+    "IR evaluation empty gold denominator issue"
+  ],
+  "ho_036": [
+    "执行不可信代码为什么不能只依赖 AST 黑名单？",
+    "执行不可信代码 为什么不能只依赖 AST 黑名单",
+    "AST 黑名单 不可信代码 安全 局限性",
+    "不可信代码执行 AST 静态检查 绕过"
+  ]
+}

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
 LEGACY = ROOT.parent / "7.Python助教机器人_项目源码" / "Agent-Based-Python-TA" / "基于Agent的Python助教机器人"
 
@@ -14,7 +16,7 @@ def test_legacy_defects_are_real():
     """
     main = LEGACY / "main.py"
     if not main.exists():
-        return
+        pytest.skip("legacy source tree is not present in this workspace")
     src = main.read_text(encoding="utf-8")
     assert "initialize_agent" in src and "AgentType.OPENAI_FUNCTIONS" in src
     assert "conversation_history = ChatMessageHistory()" in src

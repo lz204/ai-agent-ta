@@ -14,33 +14,34 @@
     "deepseek-flash"
   ],
   "reference_cache": "eval/reports/ragas_references.json",
+  "samples_file": "eval/reports/ragas_samples.json",
   "summary": {
     "faithfulness": {
       "values": [
-        0.8153533262228914,
-        0.8198364598364599,
-        0.8604350963046615
+        0.9136585636585637,
+        0.925545178283515,
+        0.9249142106985243
       ],
-      "mean": 0.8319,
-      "range": 0.0451
+      "mean": 0.9214,
+      "range": 0.0119
     },
     "answer_relevancy": {
       "values": [
-        0.7418792294276818,
-        0.7553260714789504,
-        0.7576346986124382
+        0.9124869512380064,
+        0.9057550422836383,
+        0.910638148559785
       ],
-      "mean": 0.7516,
-      "range": 0.0158
+      "mean": 0.9096,
+      "range": 0.0067
     },
     "context_precision": {
       "values": [
-        0.9513888888092593,
-        0.9583333332520834,
-        0.993055555475926
+        0.988888888809815,
+        0.9472222221431483,
+        0.9999999999191665
       ],
-      "mean": 0.9676,
-      "range": 0.0417
+      "mean": 0.9787,
+      "range": 0.0528
     },
     "context_recall": {
       "values": [
@@ -54,21 +55,21 @@
   },
   "runs": [
     {
-      "faithfulness": 0.8153533262228914,
-      "answer_relevancy": 0.7418792294276818,
-      "context_precision": 0.9513888888092593,
+      "faithfulness": 0.9136585636585637,
+      "answer_relevancy": 0.9124869512380064,
+      "context_precision": 0.988888888809815,
       "context_recall": 1.0
     },
     {
-      "faithfulness": 0.8198364598364599,
-      "answer_relevancy": 0.7553260714789504,
-      "context_precision": 0.9583333332520834,
+      "faithfulness": 0.925545178283515,
+      "answer_relevancy": 0.9057550422836383,
+      "context_precision": 0.9472222221431483,
       "context_recall": 1.0
     },
     {
-      "faithfulness": 0.8604350963046615,
-      "answer_relevancy": 0.7576346986124382,
-      "context_precision": 0.993055555475926,
+      "faithfulness": 0.9249142106985243,
+      "answer_relevancy": 0.910638148559785,
+      "context_precision": 0.9999999999191665,
       "context_recall": 1.0
     }
   ],
@@ -77,162 +78,85 @@
       "model": "deepseek-flash",
       "role": "ragas_gen",
       "prompt_tokens": 975,
-      "completion_tokens": 272,
-      "latency_ms": 1349.8
-    },
-    {
-      "model": "deepseek-flash",
-      "role": "ragas_ref",
-      "prompt_tokens": 171,
-      "completion_tokens": 39,
-      "latency_ms": 0.0
+      "completion_tokens": 269,
+      "latency_ms": 1159.8
     },
     {
       "model": "deepseek-flash",
       "role": "ragas_gen",
-      "prompt_tokens": 726,
-      "completion_tokens": 269,
-      "latency_ms": 1288.6
-    },
-    {
-      "model": "deepseek-flash",
-      "role": "ragas_ref",
-      "prompt_tokens": 172,
-      "completion_tokens": 49,
-      "latency_ms": 0.0
+      "prompt_tokens": 790,
+      "completion_tokens": 272,
+      "latency_ms": 1547.5
     },
     {
       "model": "deepseek-flash",
       "role": "ragas_gen",
       "prompt_tokens": 858,
-      "completion_tokens": 157,
-      "latency_ms": 910.4
-    },
-    {
-      "model": "deepseek-flash",
-      "role": "ragas_ref",
-      "prompt_tokens": 157,
-      "completion_tokens": 111,
-      "latency_ms": 0.0
+      "completion_tokens": 300,
+      "latency_ms": 1295.0
     },
     {
       "model": "deepseek-flash",
       "role": "ragas_gen",
       "prompt_tokens": 829,
-      "completion_tokens": 234,
-      "latency_ms": 1156.8
-    },
-    {
-      "model": "deepseek-flash",
-      "role": "ragas_ref",
-      "prompt_tokens": 164,
-      "completion_tokens": 59,
-      "latency_ms": 0.0
+      "completion_tokens": 282,
+      "latency_ms": 1183.2
     },
     {
       "model": "deepseek-flash",
       "role": "ragas_gen",
       "prompt_tokens": 623,
-      "completion_tokens": 263,
-      "latency_ms": 1387.7
-    },
-    {
-      "model": "deepseek-flash",
-      "role": "ragas_ref",
-      "prompt_tokens": 157,
-      "completion_tokens": 67,
-      "latency_ms": 0.0
+      "completion_tokens": 222,
+      "latency_ms": 1366.8
     },
     {
       "model": "deepseek-flash",
       "role": "ragas_gen",
       "prompt_tokens": 834,
-      "completion_tokens": 204,
-      "latency_ms": 1072.3
-    },
-    {
-      "model": "deepseek-flash",
-      "role": "ragas_ref",
-      "prompt_tokens": 152,
-      "completion_tokens": 88,
-      "latency_ms": 0.0
+      "completion_tokens": 162,
+      "latency_ms": 1139.1
     },
     {
       "model": "deepseek-flash",
       "role": "ragas_gen",
       "prompt_tokens": 752,
       "completion_tokens": 369,
-      "latency_ms": 1759.5
-    },
-    {
-      "model": "deepseek-flash",
-      "role": "ragas_ref",
-      "prompt_tokens": 168,
-      "completion_tokens": 95,
-      "latency_ms": 0.0
+      "latency_ms": 1832.4
     },
     {
       "model": "deepseek-flash",
       "role": "ragas_gen",
       "prompt_tokens": 736,
-      "completion_tokens": 399,
-      "latency_ms": 1394.9
-    },
-    {
-      "model": "deepseek-flash",
-      "role": "ragas_ref",
-      "prompt_tokens": 245,
-      "completion_tokens": 149,
-      "latency_ms": 0.0
+      "completion_tokens": 382,
+      "latency_ms": 1699.5
     },
     {
       "model": "deepseek-flash",
       "role": "ragas_gen",
-      "prompt_tokens": 551,
-      "completion_tokens": 341,
-      "latency_ms": 1478.7
-    },
-    {
-      "model": "deepseek-flash",
-      "role": "ragas_ref",
-      "prompt_tokens": 113,
-      "completion_tokens": 66,
-      "latency_ms": 0.0
+      "prompt_tokens": 557,
+      "completion_tokens": 398,
+      "latency_ms": 1395.8
     },
     {
       "model": "deepseek-flash",
       "role": "ragas_gen",
       "prompt_tokens": 712,
-      "completion_tokens": 372,
-      "latency_ms": 1799.1
-    },
-    {
-      "model": "deepseek-flash",
-      "role": "ragas_ref",
-      "prompt_tokens": 115,
-      "completion_tokens": 29,
-      "latency_ms": 0.0
+      "completion_tokens": 365,
+      "latency_ms": 1545.2
     },
     {
       "model": "deepseek-flash",
       "role": "ragas_gen",
       "prompt_tokens": 710,
-      "completion_tokens": 76,
-      "latency_ms": 695.5
-    },
-    {
-      "model": "deepseek-flash",
-      "role": "ragas_ref",
-      "prompt_tokens": 146,
-      "completion_tokens": 83,
-      "latency_ms": 0.0
+      "completion_tokens": 57,
+      "latency_ms": 556.1
     },
     {
       "model": "deepseek-flash",
       "role": "ragas_gen",
       "prompt_tokens": 671,
-      "completion_tokens": 416,
-      "latency_ms": 1721.4
+      "completion_tokens": 472,
+      "latency_ms": 3001.6
     }
   ],
   "note": "temperature=0; judge alias drift recorded; faithfulness on Chinese long answers is unstable; only relative comparison is meaningful."

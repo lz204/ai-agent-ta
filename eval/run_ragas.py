@@ -29,6 +29,7 @@ from app.llm import get_llm  # noqa: E402
 QA = ROOT / "eval" / "qa_set.jsonl"
 REPORT = ROOT / "eval" / "reports" / "ragas_report.json"
 REFERENCE_CACHE = ROOT / "eval" / "reports" / "ragas_references.json"
+SAMPLES = ROOT / "eval" / "reports" / "ragas_samples.json"
 CHUNKS = ROOT / "data" / "index" / "chunks.jsonl"
 
 
@@ -172,6 +173,8 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--limit", type=int, default=12)
     ap.add_argument("--repeats", type=int, default=3)
+    ap.add_argument("--report", default=str(REPORT))
+    ap.add_argument("--samples", default=str(SAMPLES))
     args = ap.parse_args()
     # Compatibility shim: ragas 0.2.15 imports ChatVertexAI from
     # langchain_community.chat_models.vertexai, which was removed in
@@ -211,7 +214,11 @@ def main() -> None:
             return self.embed_documents(texts)
 
     items = _ragas_items(args.limit)
-    REPORT.parent.mkdir(parents=True, exist_ok=True)
+    report_path = Path(args.report)
+    samples_path = Path(args.samples)
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    samples_path.parent.mkdir(parents=True, exist_ok=True)
+    samples_path.write_text(json.dumps(items, ensure_ascii=False, indent=2), encoding="utf-8")
     all_runs = []
     model_names = set()
     for i in range(args.repeats):
@@ -265,12 +272,13 @@ def main() -> None:
         "reference_sources": sorted({it.get("reference_source", "") for it in items}),
         "reference_models": sorted({it.get("reference_model", "") for it in items if it.get("reference_model")}),
         "reference_cache": str(REFERENCE_CACHE.relative_to(ROOT)).replace("\\", "/"),
+        "samples_file": str(samples_path.relative_to(ROOT)).replace("\\", "/"),
         "summary": summary,
         "runs": all_runs,
         "usage": _usage,
         "note": "temperature=0; judge alias drift recorded; faithfulness on Chinese long answers is unstable; only relative comparison is meaningful.",
     }
-    REPORT.write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
+    report_path.write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(summary, ensure_ascii=False, indent=2))
 
 
