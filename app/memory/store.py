@@ -83,12 +83,12 @@ CREATE TABLE IF NOT EXISTS token_usage (
     user_id TEXT,
     created_at REAL NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_token_usage_user_created ON token_usage(user_id, created_at);
 """
 
 
 _local = threading.local()
 _open_lock = threading.Lock()
+_schema_lock = threading.Lock()
 _open_conns: "set[sqlite3.Connection]" = set()
 
 
@@ -100,8 +100,12 @@ def _conn() -> sqlite3.Connection:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA busy_timeout=15000")
-        conn.executescript(SCHEMA)
-        _migrate(conn)
+        # Schema/index creation must be serialized: several threads can open
+        # the same old DB at once, and CREATE INDEX on a column that only
+        # _migrate() adds would fail on the old schema.
+        with _schema_lock:
+            conn.executescript(SCHEMA)
+            _migrate(conn)
         _local.conn = conn
         with _open_lock:
             _open_conns.add(conn)
@@ -109,7 +113,12 @@ def _conn() -> sqlite3.Connection:
 
 
 def _migrate(conn: sqlite3.Connection) -> None:
-    """Additive migrations for databases created before a schema change."""
+    """Additive migrations for databases created before a schema change.
+
+    The secondary index on token_usage(user_id, created_at) is created *here*,
+    after the column exists.  Keeping it out of SCHEMA avoids the old-DB
+    failure ``no such column: user_id`` (SCHEMA runs before this function).
+    """
     cols = {row[1] for row in conn.execute("PRAGMA table_info(token_usage)")}
     if "user_id" not in cols:
         conn.execute("ALTER TABLE token_usage ADD COLUMN user_id TEXT")

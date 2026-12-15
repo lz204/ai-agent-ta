@@ -223,7 +223,8 @@ def test_review_batch_uses_parallel_send_and_resumes_per_interrupt(isolated, mon
     g.invoke(Command(resume={first.id: "def f():\n    return 1"}), cfg)
     st = g.get_state(cfg)
     pending = [i for t in st.tasks if t.result is None for i in (t.interrupts or ())]
-    assert {i.value["quiz_id"] for i in pending} == {"q_002", "q_003"}
+    remaining = {"q_001", "q_002", "q_003"} - {first.value["quiz_id"]}
+    assert {i.value["quiz_id"] for i in pending} == remaining
     assert st.next == ("review_one", "review_one")
     # resume the rest; the join node runs once and writes memory
     for i in sorted(pending, key=lambda x: x.value["quiz_id"]):
@@ -317,6 +318,9 @@ def test_infra_failure_does_not_pollute_attempts_or_sm2(isolated, monkeypatch):
     code = "def f():\n    return 1"
     g.invoke(Command(resume={intr.id: code}), cfg)
     st = g.get_state(cfg)
+    # Infrastructure failure must re-enter wait_for_answer, not END with an
+    # active quiz (otherwise retry routes to code_check and /resume is 409).
+    assert st.next == ("wait_for_answer",)
     assert st.values["attempt_count"] == 0
     assert st.values["active_quiz"] is not None
     assert st.values["grade_result"]["status"] == "unavailable"
@@ -325,6 +329,44 @@ def test_infra_failure_does_not_pollute_attempts_or_sm2(isolated, monkeypatch):
     with store_mod.db() as conn:
         assert conn.execute("SELECT COUNT(*) c FROM attempts WHERE user_id='u-infra'").fetchone()["c"] == 0
         assert conn.execute("SELECT COUNT(*) c FROM reviews WHERE user_id='u-infra'").fetchone()["c"] == 0
+
+
+def test_infra_failure_can_retry_same_quiz_after_docker_recovers(isolated, monkeypatch):
+    import app.graph as gm
+
+    outcomes = [
+        sign_grade_result({"passed": False, "failed_cases": 3, "status": "unavailable", "total": 3}),
+        sign_grade_result({"passed": True, "failed_cases": 0, "status": "ok", "total": 3}),
+    ]
+
+    def fake(code, cases, limit, **kw):
+        return outcomes.pop(0)
+
+    monkeypatch.setattr(gm, "run_student_code", fake)
+    g = _graph()
+    cfg = {"configurable": {"thread_id": "t-infra-retry"}}
+    events = _stream_until_stop(
+        g, initial_state(user_id="u-retry") | {"messages": [HumanMessage(content="给我一道题")]}, cfg
+    )
+    intr = next(e["__interrupt__"][0] for e in events if "__interrupt__" in e)
+    code = "def two_sum(nums, target):\n    return [0, 1]"
+    g.invoke(Command(resume={intr.id: code}), cfg)
+    st = g.get_state(cfg)
+    assert st.next == ("wait_for_answer",)
+    assert st.values["attempt_count"] == 0
+    retry_intr = next(i for t in st.tasks if t.result is None for i in t.interrupts)
+    assert retry_intr.value["quiz_id"] == intr.value["quiz_id"]
+    with store_mod.db() as conn:
+        assert conn.execute("SELECT COUNT(*) c FROM attempts WHERE user_id='u-retry'").fetchone()["c"] == 0
+
+    g.invoke(Command(resume={retry_intr.id: code}), cfg)
+    st2 = g.get_state(cfg)
+    assert not st2.next
+    assert st2.values["attempt_count"] == 1
+    assert st2.values["grade_result"]["passed"] is True
+    with store_mod.db() as conn:
+        assert conn.execute("SELECT COUNT(*) c FROM attempts WHERE user_id='u-retry'").fetchone()["c"] == 1
+        assert conn.execute("SELECT COUNT(*) c FROM reviews WHERE user_id='u-retry'").fetchone()["c"] == 1
 
 
 def test_attempt_count_rule_matches_readme(isolated, monkeypatch):

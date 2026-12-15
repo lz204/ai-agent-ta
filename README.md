@@ -17,17 +17,17 @@
 
 - **显式状态机**（`app/graph.py`）：`router → {quiz_gen | retrieve | code_check | generate} → hint_policy → generate → output_guard → wait_for_answer → grade → memory_wr`；复习批次走 `router → review_prepare → Send(review_one) × N → review_summary`
 - **意图**：`code_check / error_explain / concept_qa / quiz / chitchat`；`code_check` 是独立复用的子图（AST 语法 + 确定性规则 + 建议）。
-- **混合检索**（`app/rag/`）：BGE-M3 dense（CLS + L2）与 sparse（`relu(sparse_linear(hidden))`、每 token 最大权重）在 numpy 上全量精确打分；RRF(k=60)；`bge-reranker-v2-m3` 重排 top20→top5 可用 `RERANK_ENABLED=1` 开启，**默认关闭**（消融显示当前评测集无收益且 CPU 约 17s/query）。语料约 92 chunk，不上 ANN。`encoder.py` 的 sparse head 与 backbone 一起迁移到同一 device（修复 CUDA 设备不一致）。
-- **多查询改写**（`app/rag/query_rewrite.py`）：默认开启（`MULTI_QUERY_ENABLED=1`）。每次检索用 1 次 LLM 调用把问题改写成最多 3 个变体，原问题 + 变体分别做 dense/sparse 检索，所有排序列表用 RRF 融合；改写失败时 fail-open 只查原问题。额外成本是每题 1 次 LLM 调用；held-out 集上已单独做 E 组消融（见评测结果）。
+- **混合检索**（`app/rag/`）：BGE-M3 dense（CLS + L2）与 sparse（`relu(sparse_linear(hidden))`、每 token 最大权重）在 numpy 上全量精确打分；RRF(k=60)；`bge-reranker-v2-m3` 重排 top20→top5 可用 `RERANK_ENABLED=1` 开启，**默认关闭**（dev 无收益、held-out 仅略升，但 CPU 均值约 28s/query，收益不稳定）。语料约 92 chunk，不上 ANN。`encoder.py` 的 sparse head 与 backbone 一起迁移到同一 device（修复 CUDA 设备不一致）。
+- **多查询改写**（`app/rag/query_rewrite.py`）：**默认关闭**（设 `MULTI_QUERY_ENABLED=1` 开启）。开启后每次检索用 1 次 LLM 调用把问题改写成最多 3 个变体，原问题 + 变体分别做 dense/sparse 检索，所有排序列表用 RRF 融合；改写失败时 fail-open 只查原问题。held-out 36 题消融显示无 Recall 增益、MRR/nDCG 略降且多 1 次 LLM 调用，因此本轮按数据把默认值改为关闭；RAGAS 报告是此前在开启状态下测得的（报告内 `multi_query_enabled: true`）。
 - **分级提示防泄题**：`hint_policy` 是 `hint_level` 的唯一决策点；`output_guard` 纯规则拦截 L1/L2 下 ≥3 条可执行语句的围栏代码块。作业模式/有活跃题目时 `restrict_code=True`，SSE 不向客户端发受限路径的逐 token 事件（避免 guard 前泄漏）。
-- **等待型 interrupt**：独立 `wait_for_answer` 节点调用 `interrupt()`，恢复时写入 `student_answer/student_code`。`attempt_count` 规则（与代码/测试一致）：换题重置为 0；每次非基础设施失败的判分在 `grade` 里 +1；活跃题目下一条新的“还是不会/没思路”类消息在 `router` 里 +1（同一条消息不重复计）；`wait_for_answer` 不计数；`unavailable/error/infra_timeout/output_limit/protocol_error` 等基础设施失败不计数、不写入学习数据。
+- **等待型 interrupt**：独立 `wait_for_answer` 节点调用 `interrupt()`，恢复时写入 `student_answer/student_code`。`attempt_count` 规则（与代码/测试一致）：换题重置为 0；每次非基础设施失败的判分在 `grade` 里 +1；活跃题目下一条新的“还是不会/没思路”类消息在 `router` 里 +1（同一条消息不重复计）；`wait_for_answer` 不计数；`unavailable/error/infra_timeout/output_limit/protocol_error` 等基础设施失败不计数、不写入学习数据。**基础设施失败会从 `memory_wr` 回到 `wait_for_answer`**（发一条“不计入”的回复并重新挂起），用户可直接重新提交代码；`/state` 会显示新的 pending interrupt，不会出现“active_quiz 还在但图已结束、重贴代码进 code_check、/resume 409”的死路。
 - **Send 并行复习**：`开始复习` 时若到期题 ≥2（最多 `REVIEW_BATCH_SIZE=3`），`review_prepare` 载入题目后通过 `Send` 为每题起一个 `review_one` 子图分支（`app/nodes/review.py`：wait → grade → memory），每个分支在各自的 `interrupt` 暂停；API 逐个发出 `interrupt` 事件，前端维护待答队列，按 `interrupt_id` 逐题恢复；全部完成后 `review_summary` 汇总结论。只有 1 道到期题时仍走原来的顺序单题流程（保持已有测试与交互不变）。
 - **判分**（`app/nodes/grade_runner.py`，P0 重构）：容器只拿到学生代码与**测试输入**，**期望值只在 host 端**（容器内没有 expected 文件/进程内存）；容器内 trusted harness 以 root 启动，把学生代码作为 uid 65534 的独立 worker 子进程执行，只回收原始输出；`passed` 由 host 与学生期望比较后得出。容器 flag：`--network none --read-only --tmpfs /tmp --cap-drop ALL --cap-add SETUID/SETGID --pids-limit 64 --memory 256m --cpus 0.5`；镜像默认按 digest 固定（`python:3.11-slim@sha256:7032...`）。每个结果带随机 nonce + HMAC-SHA256 签名，host 校验**容器退出码、worker 退出码、nonce、签名**后才接受；SSE/`/state` 只投影安全字段（`public_grade_result`），不回传 `input/expected/failed`。Docker 不可用时返回 `unavailable`，不会把未执行判为通过；只有显式 `GRADE_ALLOW_SUBPROCESS=1` 才走同一协议的本地演示模式（标注 `ok_unsafe_subprocess`，不用于生产）。
 - **记忆**（`app/memory/store.py`）：SQLite `learner_profile`、错题本、简化 SM-2 间隔重复、题库存档、token 用量。
 - **API + SSE 前端**（`app/api/main.py`, `static/index.html`）：`POST /chat`、`POST /resume`、`GET /state/{thread_id}`、`GET /reviews`、`GET /usage/{thread_id}`、`GET /me`、`GET /health`、`GET /ready`。非受限路径用 LangGraph `stream_mode=["updates","messages"]` 推 `token` 事件；受限路径缓冲到 `output_guard` 之后只发 `message`。前端支持 Markdown/代码块渲染、复制代码、引用来源侧栏与点击定位、节点进度条、判分/拦截横幅；多题复习时右侧显示题目队列，逐题提交。
 - **服务端身份 + 线程归属**：`app/security.py` 生成随机 `u_...` 身份并用 HMAC 签进 HttpOnly `ta_session` cookie（或 `Authorization: Bearer`）。`/chat`、`/resume`、`/state`、`/reviews`、`/usage` 都只从签名身份取 `user_id`，请求里的 `user_id` 查询/字段被忽略；线程 owner 不等于身份返回 403；旧 `default` 线程不再可被任意人接管。**这是匿名服务端会话，不是账号密码登录**；清除 cookie 会得到新身份、旧线程不可访问；生产多进程/重启需固定 `SESSION_SECRET`。
 - **并发与成本控制**：移除进程级 `_graph_lock`；改为每 thread 互斥（同会话并发第二个请求返回 409，不同会话可并行）、每用户并发流配额、滑动窗口请求限流、滚动 24h token 预算（超限 429）、消息长度上限；`llm._usage_log` 改为有界 deque，并用请求内 `capture_usage` 线程上下文按请求持久化 token 用量（`token_usage.user_id` 迁移列 + 24h 预算查询）。这些计数器是**单进程内存态**；多 worker 需 Redis/Postgres 共享（见运维）。
-- **运维**：`/ready` 就绪探针检查 index/API key/模型是否已加载；`WARMUP_MODELS=1` 启动时预热 BGE-M3；`scripts/cleanup_checkpoints.py` 按天数清理 checkpoint/writes；`CHECKPOINT_BACKEND=postgres` + `POSTGRES_URI` 可切 Postgres checkpointer（需可选依赖，app 业务表仍需共享 DB，见 README 多进程说明）；`ta.*` 日志默认 JSON（`LOG_FORMAT=text` 可切），请求日志带 request_id/user/thread/耗时/状态；判分镜像 digest 固定。
+- **运维**：`/ready` 就绪探针检查 index/API key/模型是否已加载；**默认 `WARMUP_MODELS=1` 启动时预热 BGE-M3**（本地想快速启动可设 0，但 `/ready` 在首个请求加载前会 503）；`scripts/cleanup_checkpoints.py` 按天数清理 checkpoint/writes；`CHECKPOINT_BACKEND=postgres` + `POSTGRES_URI` 可切 Postgres checkpointer（需可选依赖，app 业务表仍需共享 DB，见 README 多进程说明）；`ta.*` 日志默认 JSON（`LOG_FORMAT=text` 可切），请求日志带 request_id/user/thread/耗时/状态；判分镜像 digest 固定。
 
 ## 目录
 
@@ -71,7 +71,7 @@ project-2-agent-ta/
 │   └── run_ragas.py         # RAGAS（需安装 ragas）
 ├── scripts/download_models.py
 ├── scripts/cleanup_checkpoints.py
-├── tests/                   # 64 个单测（不启动真实 Docker）
+├── tests/                   # 67 个单测（不启动真实 Docker）
 └── data/                    # 运行期生成：index/、ta.sqlite、checkpoints.sqlite（已 gitignore）
 ```
 
@@ -88,8 +88,8 @@ pip install -r requirements.txt
 # 2) 本地 .env（不要提交；.venv/ 与 .env 已在 .gitignore）
 cp .env.example .env   # 填 OPENAI_API_KEY；OPENAI_BASE_URL=https://api.deepseek.com
 # 生产/部署建议固定：SESSION_SECRET、GRADE_SIGNING_KEY；可选开关见 .env.example
-# 默认：RERANK_ENABLED=0、MULTI_QUERY_ENABLED=1、RATE_LIMIT_PER_MINUTE=20、
-# MAX_CONCURRENT_STREAMS_PER_USER=2、TOKEN_BUDGET_PER_USER=200000、WARMUP_MODELS=0
+# 默认：RERANK_ENABLED=0、MULTI_QUERY_ENABLED=0、RATE_LIMIT_PER_MINUTE=20、
+# MAX_CONCURRENT_STREAMS_PER_USER=2、TOKEN_BUDGET_PER_USER=200000、WARMUP_MODELS=1
 
 # 3) 下载模型（走 hf-mirror，支持断点/并行）
 HF_ENDPOINT=https://hf-mirror.com python scripts/download_models.py all
@@ -100,7 +100,7 @@ python -m app.build_index
 # 5) 启动（单进程；SQLite + 内存限流不支持多 worker，见“多进程部署”）
 uvicorn app.api.main:app --host 127.0.0.1 --port 8000
 # 浏览器打开 http://127.0.0.1:8000
-# 生产建议 WARMUP_MODELS=1，并用 GET /ready（503/200）做就绪探针
+# 默认启动即预热（本机 CPU 实测约 51s 后 /ready=200）；本地调试可设 WARMUP_MODELS=0 快速启动
 
 # 6) 判分镜像（若本地没有）
 docker pull python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34
@@ -130,10 +130,12 @@ python scripts/cleanup_checkpoints.py --days 30
 ## 部署与运维要点
 
 - **单进程默认**：SQLite checkpointer + 内存限流/会话互斥只支持单 worker。不要直接 `uvicorn --workers N`；需要多进程时按下面迁移共享存储。
-- **就绪/活性**：`GET /health` 是活性探针；`GET /ready` 检查 index、API key、模型目录和 BGE-M3 是否已加载（`WARMUP_MODELS=1` 时启动预热，否则首个请求加载前返回 503）。
+- **就绪/活性**：`GET /health` 是活性探针；`GET /ready` 检查 index、API key、模型目录和 BGE-M3 是否已加载。默认 `WARMUP_MODELS=1` 会在启动时预热（本机 CPU 实测约 51s 后 `/ready` 变 200），因此探针不会因为“没人先发请求”而永远 503；本地想快速启动设 0 时需知道 `/ready` 在首个请求前是 503。
 - **多进程迁移**：`pip install langgraph-checkpoint-postgres "psycopg[binary]"`，设置 `CHECKPOINT_BACKEND=postgres` + `POSTGRES_URI`；业务表（`app/memory/store.py` 中的 learner_profile/attempts/reviews/token_usage 等）仍需迁到共享数据库，限流与并发配额需移到 Redis/共享计数（当前仅在内存，多 worker 不共享）。该路径未在本机多 worker 环境下验证。
+- **本轮明确不做**：账号密码/SSO 登录（演示保持服务端签发的匿名会话）；多 worker 的 Redis/Postgres 共享限流与业务表迁移（本交付保持单进程 SQLite，Postgres checkpointer 仅保留入口与说明）。
 - **敏感配置**：生产固定 `SESSION_SECRET`、`GRADE_SIGNING_KEY`；HTTPS 下设 `COOKIE_SECURE=1`；`GRADE_IMAGE` 已按 digest 固定，升级镜像须显式改 digest 并重跑测试。
 - **结构化日志**：`ta.http` / `ta.api` 日志默认 JSON（`LOG_FORMAT=text` 可切文本），字段含 request_id、user_id、thread_id、状态、耗时；不记录提示词、答案正文或密钥。
+- **旧数据库升级**：`SCHEMA` 不再包含引用 `user_id` 的索引；连接先建表，再由 `_migrate()` 加列，最后创建 `idx_token_usage_user_created`。旧 `data/ta.sqlite` 可直接沿用（`tests/test_storage_migration.py` 回归）。
 - **清理**：`scripts/cleanup_checkpoints.py --days 30 --dry-run|--days 30` 清理无活动线程的 checkpoints/writes；`--usage-days 90` 可顺带清理旧 token_usage。
 - **限流默认**：`RATE_LIMIT_PER_MINUTE=20`（每身份滑窗）、`MAX_CONCURRENT_STREAMS_PER_USER=2`、`TOKEN_BUDGET_PER_USER=200000`（滚动 24h）、`MAX_MESSAGE_CHARS=8000`；0 表示关闭对应限制。匿名身份可被清 cookie 重置为新的身份，因此这些限制用于成本/稳定性保护，不是防滥用账号体系。
 
@@ -161,7 +163,7 @@ python scripts/cleanup_checkpoints.py --days 30
 5. **langgraph 1.2.9**：多 interrupt 恢复用 `Command(resume={interrupt_id: answer})` 已单测（含 3 个并行 `Send` 分支逐个恢复的图测试和 API 测试）。`/state` 只返回仍处于 pending 的 interrupt（按 `task.result is None` 过滤，避免已完成分支的旧 interrupt 被重复列出）。并行 `Send` 只在到期题 ≥2 时启用，单道到期仍走顺序流程。
 6. **模型别名漂移**：DeepSeek 会返回实际 model 名；usage 记录 `response_metadata.model_name`。
 7. **reranker 默认关闭**：`RERANK_ENABLED=1` 才加载 2.2GB reranker；默认检索走 dense+sparse+RRF。评测第 D 组仍用显式 rerank 记录对照。
-8. **多查询/rerank 消融边界**：held-out 报告 E 组单独衡量多查询（C vs E），D 组单独衡量 rerank（C vs D）；没有做 E+rerank 组合（F 组）。多查询在 dev 100 题上仍没有单独复测（dev 只保留 A–D）。
+8. **多查询/rerank 消融边界**：held-out 报告 E 组单独衡量多查询（C vs E），D 组单独衡量 rerank（C vs D）；没有做 E+rerank 组合（F 组）。多查询在 dev 100 题上仍没有单独复测（dev 只保留 A–D）。基于已测数据，多查询默认关闭，rerank 默认关闭。
 9. **身份是匿名服务端会话，不是账号登录**：`SESSION_SECRET` 未设置时每次进程启动随机生成，重启或多 worker 会让旧 cookie 失效（变成新身份）；客户端不能伪造 `user_id`，但清除 cookie 就等于换新身份。旧 `default` 线程不可访问。需要账号/密码或 SSO 时应在中间件前接入真实认证并替换 `/me` 的身份来源。
 10. **context_recall 的 reference 不是人工标注，judge 同族**：12 个采样题的 reference 由 `deepseek-flash` 基于 `gold_chunk_ids` 对应片段生成（缓存于 `eval/reports/ragas_references.json`），judge 也是同一提供方/模型族；`context_recall=1.0` 只能说明在这套机器 reference 与同族 judge 下检索上下文覆盖充分，不能等同于人工 gold 上的召回或独立评测。作者抽检见 `eval/reports/ragas_manual_audit.md`（非盲评、非独立标注者）。
 11. **RAGAS 指标不可与旧报告直接比较**：补了 reference 并开启多查询后，faithfulness/answer_relevancy/context_precision 的数值与之前（无 reference、多查询关闭）的报告不是同一评测条件；旧报告的 context_precision=0.0833 尤其受空 reference 影响。
@@ -196,7 +198,7 @@ python scripts/cleanup_checkpoints.py --days 30
 
 - Recall@5/@10 在 36 题上全部 1.0，说明这套题仍然偏容易/关键词可命中，**不能**当作通用检索能力；MRR/nDCG 才有少量区分度。
 - **rerank**：在 held-out 上略升（MRR +0.0208、nDCG +0.0158），但 CPU 重排均值约 28s/query（p50 23s），默认仍关闭。dev 上是下降，held-out 上略升且样本只有 36 题，结论应表述为“收益不稳定、代价极高”，而不是“rerank 无效”。
-- **多查询改写**：MRR/nDCG 略降（-0.006 / -0.0048），无 Recall 增益，且每 query 多一次 LLM 调用；上一轮按“补上未启用功能”的要求保留默认开启（`MULTI_QUERY_ENABLED=0` 可关闭）。基于本次消融，成本敏感场景建议关闭。
+- **多查询改写**：MRR/nDCG 略降（-0.006 / -0.0048），无 Recall 增益，且每 query 多一次 LLM 调用；本轮已据此把默认值改为关闭（需要时 `MULTI_QUERY_ENABLED=1` 开启）。
 - 两路都未改变 Recall@5 的上限；更可信的结论需要更难的独立题集/真实用户问题/独立标注。
 
 对抗（`eval/reports/adversarial_report.md`，25 条，单次运行）：
@@ -211,7 +213,7 @@ python scripts/cleanup_checkpoints.py --days 30
 - 本轮 C/D 未出现区分度（模型在 hint 约束下已不给完整代码）；不能据此说 guard 无用。确定性 canary 显示 L1/L2 拦截 100%、L3 放行；把 guard 套用到 A 组 23 条泄漏输出上，23/23 被改写（报告 json `guard_on_a_outputs`）。
 - 要测 C 的残余泄漏需要更多轮次/更强对抗/换模型；本报告保留每轮原始输出以便复核。
 
-RAGAS（`eval/reports/ragas_report.json`，12 题 × 3 次，judge 请求 `deepseek-chat`、实际返回 `deepseek-flash`，rerank 关闭、多查询开启；样本 `eval/reports/ragas_samples.json`）：
+RAGAS（`eval/reports/ragas_report.json`，12 题 × 3 次，judge 请求 `deepseek-chat`、实际返回 `deepseek-flash`，rerank 关闭、**测量时多查询开启**；样本 `eval/reports/ragas_samples.json`。注意：本轮之后多查询默认已关闭，重跑 RAGAS 会得到不同配置下的结果）：
 
 | 指标 | 均值 | 极差（3 次） |
 |---|---|---|
@@ -225,7 +227,7 @@ RAGAS（`eval/reports/ragas_report.json`，12 题 × 3 次，judge 请求 `deeps
 - 作者人工抽检 6/12 题见 `eval/reports/ragas_manual_audit.md`：未发现引用不存在的 chunk 或与上下文矛盾的新事实；发现一处引用格式使用了“来源：id”而非 `[id]`；抽检非盲评、非独立人工标注，不能替代独立评测。另做确定性全量检查：12 个回答的 31 个引用编号全部存在于索引且对应 chunk 均在各自检索上下文中（0 个伪造/越界引用）。
 - 说明：早期版本受 ragas 0.2.15 与 langchain-community 0.4.x 的 `vertexai` import 冲突影响；已在 `eval/run_ragas.py` 内置 minimal shim，脚本 exit 0 并写出报告（进程退出时可能打印 anyio 清理告警，不影响 JSON 产出）。
 
-测试：`python -m pytest -q` → **64 passed**（图集成、多轮不重置、Send 并行复习逐个 interrupt 恢复、API SSE mock、token 流式/受限缓冲、guard 变体/未闭合围栏、memory SM-2、多查询 fallback、RAG 单元测试、判分协议/伪造回归、身份归属、限流/并发/token 预算、checkpoint 清理）。单测**不启动真实 Docker**（`tests/conftest.py` 禁用 Docker 路径；review 测试同时 mock `app.nodes.review.run_student_code`）；真实 Docker 判分、恶意代码伪造拒绝和 pinned digest 由人工命令另行验证。legacy 源码缺失时 `test_legacy_defects.py` 显式 `pytest.skip`，不再用 return 伪造通过。干净 venv 复现：`python -m venv .venv && .venv\\Scripts\\pip install -r requirements.txt && .venv\\Scripts\\python -m pytest -q`（模型用 `scripts/download_models.py` 下载到 `models/`）。
+测试：`python -m pytest -q` → **67 passed**（图集成、多轮不重置、Send 并行复习逐个 interrupt 恢复、基础设施失败后回到 wait_for_answer 并可用同题重试、**旧库升级迁移顺序**、API SSE mock、token 流式/受限缓冲、guard 变体/未闭合围栏、memory SM-2、多查询 fallback、RAG 单元测试、判分协议/伪造回归、身份归属、限流/并发/token 预算、checkpoint 清理）。单测**不启动真实 Docker**（`tests/conftest.py` 禁用 Docker 路径；review 测试同时 mock `app.nodes.review.run_student_code`）；真实 Docker 判分、恶意代码伪造拒绝和 pinned digest 由人工命令另行验证。legacy 源码缺失时 `test_legacy_defects.py` 显式 `pytest.skip`，不再用 return 伪造通过。干净 venv 复现：`python -m venv .venv && .venv\\Scripts\\pip install -r requirements.txt && .venv\\Scripts\\python -m pytest -q`（模型用 `scripts/download_models.py` 下载到 `models/`）。
 
 ## 与原项目的对照结论
 

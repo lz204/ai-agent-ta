@@ -287,3 +287,43 @@ def test_legacy_default_thread_is_not_adoptable(monkeypatch, tmp_path):
     _login(client)
     assert client.get("/state/legacy-default").status_code == 403
     assert client.post("/chat", json={"message": "hi", "thread_id": "legacy-default"}).status_code == 403
+
+
+def test_api_infra_failure_loops_back_and_retry_is_not_409(monkeypatch, tmp_path):
+    _setup(monkeypatch, tmp_path / "retry")
+    import re
+    from langgraph.checkpoint.memory import MemorySaver
+
+    outcomes = [
+        sign_grade_result({"passed": False, "failed_cases": 3, "status": "unavailable", "total": 3}),
+        sign_grade_result({"passed": True, "failed_cases": 0, "status": "ok", "total": 3}),
+    ]
+    monkeypatch.setattr(gm, "run_student_code", lambda *a, **k: outcomes.pop(0))
+    shared = gm.build_graph().compile(checkpointer=MemorySaver())
+    monkeypatch.setattr(api, "get_graph", lambda: shared)
+    client = TestClient(api.app)
+    _login(client)
+    r = client.post("/chat", json={"message": "给我一道题", "thread_id": "retry-1"})
+    assert r.status_code == 200
+    first_id = re.findall(r'"interrupt_id": "([^"]+)"', r.text)[0]
+    code = "def two_sum(nums, target):\n    return [0, 1]"
+    r1 = client.post("/resume", json={"thread_id": "retry-1", "interrupt_id": first_id, "answer": code})
+    assert r1.status_code == 200
+    assert "event: interrupt" in r1.text and '"interrupted": true' in r1.text
+    s1 = client.get("/state/retry-1").json()
+    assert len(s1["interrupts"]) == 1
+    assert s1["interrupts"][0]["id"] != first_id
+    assert s1["attempt_count"] == 0
+    with store_mod.db() as conn:
+        assert conn.execute("SELECT COUNT(*) c FROM attempts").fetchone()["c"] == 0
+    # The former dead-end: /resume must accept the new pending interrupt.
+    r2 = client.post(
+        "/resume",
+        json={"thread_id": "retry-1", "interrupt_id": s1["interrupts"][0]["id"], "answer": code},
+    )
+    assert r2.status_code == 200
+    assert '"interrupted": false' in r2.text
+    s2 = client.get("/state/retry-1").json()
+    assert s2["attempt_count"] == 1 and s2["grade_result"]["passed"] is True
+    with store_mod.db() as conn:
+        assert conn.execute("SELECT COUNT(*) c FROM attempts").fetchone()["c"] == 1

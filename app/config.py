@@ -36,12 +36,12 @@ class Settings:
     reranker_model: str = field(default_factory=lambda: os.getenv("RERANKER_MODEL", "bge-reranker-v2-m3"))
     reranker_dir: str = field(default_factory=lambda: os.getenv("RERANKER_DIR", "bge-reranker-v2-m3"))
     # Multi-query rewriting (one LLM call generates up to 3 variants; the
-    # original + variants are retrieved and fused with RRF).  Enabled by
-    # default now that it is wired end to end; set MULTI_QUERY_ENABLED=0 to
-    # disable.  It costs one extra LLM call per question and fails open
-    # (rewriter errors -> original query only).
+    # original + variants are retrieved and fused with RRF).  Off by default
+    # after the held-out ablation: no Recall gain on 36 questions and slightly
+    # lower MRR/nDCG, while adding one LLM call per question.  Set
+    # MULTI_QUERY_ENABLED=1 to enable; it still fails open on rewriter errors.
     multi_query_enabled: bool = field(
-        default_factory=lambda: os.getenv("MULTI_QUERY_ENABLED", "1") == "1"
+        default_factory=lambda: os.getenv("MULTI_QUERY_ENABLED", "0") == "1"
     )
     # Measured on the 100-question eval set: rerank lowered Recall@5 from 1.00 to
     # 0.91 and takes ~17s per query on CPU.  Kept available (RERANK_ENABLED=1)
@@ -81,9 +81,11 @@ class Settings:
     max_message_chars: int = field(
         default_factory=lambda: int(os.getenv("MAX_MESSAGE_CHARS", "8000"))
     )
-    # Model warm-up: loading BGE-M3 takes tens of seconds on CPU. Set
-    # WARMUP_MODELS=1 in deployed environments and use /ready as the probe.
-    warmup_models: bool = field(default_factory=lambda: os.getenv("WARMUP_MODELS", "0") == "1")
+    # Model warm-up: loading BGE-M3 takes tens of seconds on CPU.  On by
+    # default so /ready does not stay 503 forever behind a readiness probe that
+    # receives no traffic.  Set WARMUP_MODELS=0 for fast local startup (then
+    # /ready is 503 until a request lazily loads the encoder).
+    warmup_models: bool = field(default_factory=lambda: os.getenv("WARMUP_MODELS", "1") == "1")
     # Secure cookie flag should be 1 behind HTTPS.
     cookie_secure: bool = field(default_factory=lambda: os.getenv("COOKIE_SECURE", "0") == "1")
     checkpoint_backend: str = field(default_factory=lambda: os.getenv("CHECKPOINT_BACKEND", "sqlite"))

@@ -52,8 +52,9 @@ def retrieve(
         rerank = use_rerank
     elif rerank is None:
         rerank = settings.rerank_enabled
-    # Multi-query is on by default (MULTI_QUERY_ENABLED=0 turns it off); the
-    # rewriter fails open so retrieval never breaks when the LLM is down.
+    # Multi-query is off by default after the held-out ablation
+    # (MULTI_QUERY_ENABLED=1 enables it); the rewriter fails open so retrieval
+    # never breaks when the LLM is down.
     if multi_query is None:
         multi_query = settings.multi_query_enabled
     queries = [query]

@@ -13,6 +13,9 @@ Security/constraint rules:
 - attempt_count: reset on a new quiz; +1 for a new "还是不会/没思路" message on an
   active quiz (router) and +1 for every non-infrastructure grade attempt;
   never in wait_for_answer and never for infrastructure failures.
+- Infrastructure grade failures loop back to wait_for_answer (after an
+  explanatory message) so the user can retry by resubmitting code; no learning
+  record is written for the failed attempt.
 """
 from __future__ import annotations
 
@@ -222,6 +225,20 @@ def _route_after_router(state: TAState) -> str:
 
 def _route_after_guard(state: TAState) -> str:
     if state.get("intent") == "quiz":
+        return "wait_for_answer"
+    return END
+
+
+def _route_after_memory(state: TAState) -> str:
+    """Close the turn, except infrastructure failures retry the same quiz.
+
+    A retry must re-enter wait_for_answer, otherwise the graph has ended while
+    active_quiz is still set: the next chat request goes to code_check and
+    /resume returns 409.  Normal pass/fail and non-quiz paths still END.
+    """
+    if is_infra_failure(state.get("grade_result") or {}) and (
+        state.get("active_quiz") or state.get("quiz")
+    ):
         return "wait_for_answer"
     return END
 
@@ -525,7 +542,8 @@ def memory_wr(state: TAState) -> dict:
         reason = result.get("error") or result.get("status") or "未知错误"
         content = (
             f"判分未完成（{reason}）。这是判分环境问题，**本次不计入尝试、错题与复习计划**。\n"
-            "你的当前题目仍在，请稍后重新提交；或换一道题。"
+            "你的当前题目仍在，系统会重新等待你的作答；判分环境恢复后直接重新提交代码即可。"
+            "如要放弃当前题，请点击顶部「新会话」。"
         )
         return {
             "messages": [AIMessage(content=content, id=f"grade-{uuid.uuid4().hex[:10]}")],
@@ -600,7 +618,10 @@ def build_graph():
     g.add_conditional_edges("output_guard", _route_after_guard, {"wait_for_answer": "wait_for_answer", END: END})
     g.add_edge("wait_for_answer", "grade")
     g.add_edge("grade", "memory_wr")
-    g.add_edge("memory_wr", END)
+    g.add_conditional_edges(
+        "memory_wr", _route_after_memory,
+        {"wait_for_answer": "wait_for_answer", END: END},
+    )
     g.add_conditional_edges("review_prepare", _fanout_reviews, ["review_one"])
     g.add_edge("review_one", "review_summary")
     g.add_edge("review_summary", END)
