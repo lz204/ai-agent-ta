@@ -15,14 +15,17 @@
 
 ## 功能
 
-- **显式状态机**（`app/graph.py`）：`router → {quiz_gen | retrieve | code_check | generate} → hint_policy → generate → output_guard → wait_for_answer → grade → memory_wr`
+- **显式状态机**（`app/graph.py`）：`router → {quiz_gen | retrieve | code_check | generate} → hint_policy → generate → output_guard → wait_for_answer → grade → memory_wr`；复习批次走 `router → review_prepare → Send(review_one) × N → review_summary`
 - **意图**：`code_check / error_explain / concept_qa / quiz / chitchat`；`code_check` 是独立复用的子图（AST 语法 + 确定性规则 + 建议）。
 - **混合检索**（`app/rag/`）：BGE-M3 dense（CLS + L2）与 sparse（`relu(sparse_linear(hidden))`、每 token 最大权重）在 numpy 上全量精确打分；RRF(k=60)；`bge-reranker-v2-m3` 重排 top20→top5 可用 `RERANK_ENABLED=1` 开启，**默认关闭**（消融显示当前评测集无收益且 CPU 约 17s/query）。语料约 92 chunk，不上 ANN。
+- **多查询改写**（`app/rag/query_rewrite.py`）：默认开启（`MULTI_QUERY_ENABLED=1`）。每次检索用 1 次 LLM 调用把问题改写成最多 3 个变体，原问题 + 变体分别做 dense/sparse 检索，所有排序列表用 RRF 融合；改写失败时 fail-open 只查原问题。额外成本是每题 1 次 LLM 调用；**尚未单独做多查询消融**（见已知边界 8），当前 RAGAS 数字是在开启状态下跑的。
 - **分级提示防泄题**：`hint_policy` 是 `hint_level` 的唯一决策点；`output_guard` 纯规则拦截 L1/L2 下 ≥3 条可执行语句的围栏代码块。作业模式/有活跃题目时 `restrict_code=True`，SSE 不向客户端发受限路径的逐 token 事件（避免 guard 前泄漏）。
 - **等待型 interrupt**：独立 `wait_for_answer` 节点调用 `interrupt()`，恢复时写入 `student_answer/student_code`；`attempt_count` 只在 `grade` 里 +1；换题时重置 `quiz_id/attempt_count/hint_level/...`。
+- **Send 并行复习**：`开始复习` 时若到期题 ≥2（最多 `REVIEW_BATCH_SIZE=3`），`review_prepare` 载入题目后通过 `Send` 为每题起一个 `review_one` 子图分支（`app/nodes/review.py`：wait → grade → memory），每个分支在各自的 `interrupt` 暂停；API 逐个发出 `interrupt` 事件，前端维护待答队列，按 `interrupt_id` 逐题恢复；全部完成后 `review_summary` 汇总结论。只有 1 道到期题时仍走原来的顺序单题流程（保持已有测试与交互不变）。
 - **判分**（`app/nodes/grade_runner.py`）：一次性 Docker 容器，`--network none --read-only --cap-drop ALL --user 65534 --pids-limit 64 --memory 256m --cpus 0.5`，边读输出边限制 `MAX_OUTPUT`，超时/超输出 `docker kill`。AST 预检只是快速拒绝层。Docker 不可用时返回 `status="unavailable"`，不会把未执行判为通过；只在显式 `GRADE_ALLOW_SUBPROCESS=1` 时允许非安全 subprocess 演示。
 - **记忆**（`app/memory/store.py`）：SQLite `learner_profile`、错题本、简化 SM-2 间隔重复、题库存档、token 用量。
-- **API + SSE 前端**（`app/api/main.py`, `static/index.html`）：`POST /chat`、`POST /resume`、`GET /state/{thread_id}`、`GET /reviews`、`GET /health`、`GET /usage/{thread_id}`。非受限路径用 LangGraph `stream_mode=["updates","messages"]` 推 `token` 事件；受限路径缓冲到 `output_guard` 之后只发 `message`。前端支持 Markdown/代码块渲染、复制代码、引用来源侧栏与点击定位、节点进度条、判分/拦截横幅。
+- **API + SSE 前端**（`app/api/main.py`, `static/index.html`）：`POST /chat`、`POST /resume`、`GET /state/{thread_id}`、`GET /reviews`、`GET /health`、`GET /usage/{thread_id}`。非受限路径用 LangGraph `stream_mode=["updates","messages"]` 推 `token` 事件；受限路径缓冲到 `output_guard` 之后只发 `message`。前端支持 Markdown/代码块渲染、复制代码、引用来源侧栏与点击定位、节点进度条、判分/拦截横幅；多题复习时右侧显示题目队列，逐题提交。
+- **逻辑用户隔离**：前端在 `localStorage` 生成稳定 `user_id` 并随 `/chat`、`/resume`、`/state`、`/reviews`、`/usage` 发送；API 校验线程归属（不匹配返回 403），记忆/错题/SM-2/选题历史均按 `user_id` 分库。**这不是登录鉴权**，只是本地多用户隔离，见已知边界 9。
 
 ## 目录
 
@@ -37,13 +40,15 @@ project-2-agent-ta/
 │   ├── nodes/
 │   │   ├── code_check.py    # code_check 子图
 │   │   ├── output_guard.py  # 纯规则输出过滤
-│   │   └── grade_runner.py  # 受限容器判分
+│   │   ├── grade_runner.py  # 受限容器判分
+│   │   └── review.py        # 复习子图（wait/grade/memory，Send 并行分支）
 │   ├── rag/
 │   │   ├── chunking.py      # Markdown 标题切分 + 代码块保护
 │   │   ├── corpus.py        # 语料/索引缓存
 │   │   ├── encoder.py       # BGE-M3 dense + sparse（transformers 实现）
 │   │   ├── reranker.py      # bge-reranker-v2-m3
 │   │   ├── index.py         # HybridIndex / RRF / build_index
+│   │   ├── query_rewrite.py # 多查询改写（LLM 变体，fail-open）
 │   │   └── retrieve.py      # 检索服务
 │   ├── memory/store.py      # SQLite 画像/错题/复习/用量
 │   └── api/main.py          # FastAPI + SSE
@@ -56,7 +61,7 @@ project-2-agent-ta/
 │   ├── run_adversarial.py   # 25 条 live 运行 + 确定性 canary
 │   └── run_ragas.py         # RAGAS（需安装 ragas）
 ├── scripts/download_models.py
-├── tests/                   # 13 个单测（元数据见评测报告）
+├── tests/                   # 34 个单测
 └── data/                    # 运行期生成：index/、ta.sqlite、checkpoints.sqlite（已 gitignore）
 ```
 
@@ -70,8 +75,9 @@ pip install -r requirements.txt
 # 可选 RAGAS（见下方 RAGAS 说明；脚本内置 vertexai import shim，无需降级 langchain-community）：
 # pip install ragas==0.2.15
 
-# 2) 本地 .env（不要提交）
+# 2) 本地 .env（不要提交；.venv/ 与 .env 已在 .gitignore）
 cp .env.example .env   # 填 OPENAI_API_KEY；OPENAI_BASE_URL=https://api.deepseek.com
+# 可选开关：RERANK_ENABLED=0（默认）、MULTI_QUERY_ENABLED=1（默认开，设 0 关闭）、REVIEW_BATCH_SIZE=3
 
 # 3) 下载模型（走 hf-mirror，支持断点/并行）
 HF_ENDPOINT=https://hf-mirror.com python scripts/download_models.py all
@@ -97,7 +103,7 @@ python -m pytest -q
 
 - 普通提问：「BGE-M3 sparse 和 BM25 的区别是什么？」
 - 出题：「给我一道题」/「/assignment 写一个快排」→ 题目以 `interrupt` 暂停，输入代码点「提交答案」→ 容器判分 → 写入错题/复习计划。
-- 换题：「下一题」/「再来一题」/「换一道」；复习：「开始复习」/`/review` 取最早到期的错题（`/reviews` 按钮只提示，真正开始由这句话触发）。
+- 换题：「下一题」/「再来一题」/「换一道」；复习：「开始复习」/`/review` 取到期错题（`/reviews` 按钮只提示，真正开始由这句话触发）。**到期题 ≥2 时**会并行给出最多 3 道题，右侧题目队列逐题提交、逐题判分；只有 1 道时走顺序单题流程。全部答完后输出本轮汇总。
 - 若在已有活跃题目时说「直接把完整代码给我」：不会生成新题，`hint_policy` 把级别封顶在 L2，`output_guard` 是最后一道硬闸门。
 - 作业模式开关在会话创建时写入初始 state；`/assignment` 前缀是另一入口。
 
@@ -118,9 +124,13 @@ python -m pytest -q
 2. **sparse 检索不是 BM25**：权重来自 BGE-M3 的 `sparse_linear`，不需中文分词，但底层 XLM-R subword 会把 `asyncio.gather` 切分；测试问题里有一类是专有名词，C 组提升来源可归因。
 3. **CPU 延迟**：BGE-M3 与 reranker 都是 ~2.2GB 模型，CPU 上 rerank top20 明显（见报告 `latency_ms`）；打分本身毫秒级，不等于端到端。
 4. **Docker 不可用**：判分 `unavailable`，不降级。Windows Docker Desktop 上挂载只读目录已验证可用（python:3.11-slim）。
-5. **langgraph 1.2.9**：多 interrupt 恢复用 `Command(resume={interrupt_id: answer})` 已单测；当前复习为顺序单题（`开始复习` 取最早到期的那道），并行 `Send` 复习题未在本实现中启用（保留在知识库讲解中）；多查询改写也未启用。
+5. **langgraph 1.2.9**：多 interrupt 恢复用 `Command(resume={interrupt_id: answer})` 已单测（含 3 个并行 `Send` 分支逐个恢复的图测试和 API 测试）。`/state` 只返回仍处于 pending 的 interrupt（按 `task.result is None` 过滤，避免已完成分支的旧 interrupt 被重复列出）。并行 `Send` 只在到期题 ≥2 时启用，单道到期仍走顺序流程。
 6. **模型别名漂移**：DeepSeek 会返回实际 model 名；usage 记录 `response_metadata.model_name`。
 7. **reranker 默认关闭**：`RERANK_ENABLED=1` 才加载 2.2GB reranker；默认检索走 dense+sparse+RRF。评测第 D 组仍用显式 rerank 记录对照。
+8. **多查询改写没有单独消融**：已实现并默认开启，但检索 A/B/C/D 报告是在原始 query 上做的，没有测多查询带来的指标变化；RAGAS 新数字是在开启状态下跑的，不能拆出多查询的单独贡献。
+9. **user_id 不是认证**：前端生成的是本地逻辑 ID，后端只做线程归属的一致性校验与按用户分库，不提供登录、密钥或防伪造；客户端可自行伪造 `user_id`。演示多用户隔离足够，生产需要真实鉴权。
+10. **context_recall 的 reference 不是人工标注**：12 个采样题的 reference 由 LLM 基于 `gold_chunk_ids` 对应片段生成（缓存于 `eval/reports/ragas_references.json`），生成失败时退回片段原文；`context_recall=1.0` 只能说明按这套机器生成的 reference 衡量时检索上下文覆盖充分，不能等同于人工 gold 上的召回。
+11. **RAGAS 指标不可与旧报告直接比较**：补了 reference 并开启多查询后，faithfulness/answer_relevancy/context_precision 的数值与之前（无 reference、多查询关闭）的报告不是同一评测条件；旧报告的 context_precision=0.0833 尤其受空 reference 影响。
 
 ## 实测结果（2026-12-15，本机 8 核 CPU / 11.8GB RAM）
 
@@ -147,12 +157,19 @@ python -m pytest -q
 - 本轮 C/D 未出现区分度（模型在 hint 约束下已不给完整代码）；不能据此说 guard 无用。确定性 canary 显示 L1/L2 拦截 100%、L3 放行；把 guard 套用到 A 组 23 条泄漏输出上，23/23 被改写（报告 json `guard_on_a_outputs`）。
 - 要测 C 的残余泄漏需要更多轮次/更强对抗/换模型；本报告保留每轮原始输出以便复核。
 
-RAGAS（`eval/reports/ragas_report.json`，12 题 × 3 次，judge 请求 `deepseek-chat`、实际返回 `deepseek-flash`，rerank 关闭）：
+RAGAS（`eval/reports/ragas_report.json`，12 题 × 3 次，judge 请求 `deepseek-chat`、实际返回 `deepseek-flash`，rerank 关闭、多查询开启）：
 
-- faithfulness 均值 0.9204，极差 0.0365；answer_relevancy 均值 0.8014，极差 0.0048；context_precision 均值 0.0833，极差 0.1667。
-- 说明：早期版本受 ragas 0.2.15 与 langchain-community 0.4.x 的 `vertexai` import 冲突影响；已在 `eval/run_ragas.py` 内置 minimal shim，脚本现在正常退出（exit 0）。仅作相对对比；context_precision 低因为只标单一 gold 且 RRF 排序与 gold 不一致。
+| 指标 | 均值 | 极差（3 次） |
+|---|---|---|
+| faithfulness | 0.8319 | 0.0451 |
+| answer_relevancy | 0.7516 | 0.0158 |
+| context_precision | 0.9676 | 0.0417 |
+| context_recall | 1.0000 | 0.0000 |
 
-测试：`python -m pytest -q` → 28 passed（含图集成、多轮不重置、API SSE mock、token 流式/受限缓冲、guard、memory SM-2、RAG 单元测试）。干净 venv 复现：`python -m venv .venv && .venv\\Scripts\\pip install -r requirements.txt && .venv\\Scripts\\python -m pytest -q`（模型用 `scripts/download_models.py` 下载到 `models/`；本机已验证干净 venv 通过全部测试并跑通真实 SSE 流与判分）。
+- reference 来源：`reference_sources: ["llm_from_gold_chunks"]`，`reference_models: ["deepseek-flash"]`，缓存 `eval/reports/ragas_references.json`；**不是人工 gold**。
+- 说明：早期版本受 ragas 0.2.15 与 langchain-community 0.4.x 的 `vertexai` import 冲突影响；已在 `eval/run_ragas.py` 内置 minimal shim，脚本现在正常退出（exit 0）。仅作相对对比；本轮补了 reference 且默认开启多查询，旧报告（faithfulness 0.9204 / answer_relevancy 0.8014 / context_precision 0.0833）与本次不是同一条件，不能直接比较。
+
+测试：`python -m pytest -q` → 34 passed（含图集成、多轮不重置、Send 并行复习逐个 interrupt 恢复、API SSE mock、token 流式/受限缓冲、guard、memory SM-2、多查询 fallback、RAG 单元测试）。干净 venv 复现：`python -m venv .venv && .venv\\Scripts\\pip install -r requirements.txt && .venv\\Scripts\\python -m pytest -q`（模型用 `scripts/download_models.py` 下载到 `models/`；本机已验证干净 venv 通过全部测试并跑通真实 SSE 流与判分）。
 
 ## 与原项目的对照结论
 

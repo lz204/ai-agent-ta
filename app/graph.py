@@ -21,14 +21,15 @@ from typing import Annotated, TypedDict
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
-from langgraph.types import interrupt
+from langgraph.types import Send, interrupt
 
 from app.config import settings
 from app.memory import store
 from app.nodes.code_check import build_code_check_subgraph, extract_code
 from app.nodes.grade_runner import run_student_code, validate_quiz
 from app.nodes.output_guard import output_guard
-from app.questions import pick_question, public_quiz
+from app.nodes.review import build_review_subgraph
+from app.questions import BY_ID, pick_question, public_quiz
 from app.rag.retrieve import retrieve
 
 INTENTS = {"code_check", "error_explain", "concept_qa", "quiz", "chitchat"}
@@ -42,6 +43,28 @@ HINT_DIRECTIVE = {
     2: "当前为 L2（伪代码级）：可以给出伪代码或结构性步骤，不得给出可直接运行的完整代码。",
     3: "当前为 L3（代码级）：可以给出完整代码并逐行讲解。",
 }
+
+
+def _review_results_reducer(left: list[dict], right: list[dict]) -> list[dict]:
+    """Merge per-question review records without duplicates (cached re-runs safe).
+
+    A ``{"__reset__": True}`` marker clears the accumulated list; it is consumed
+    by the reducer and never stored in state.
+    """
+    out = list(left or [])
+    seen = {(r.get("review_run_id"), r.get("quiz_id")) for r in out if isinstance(r, dict)}
+    for r in right or []:
+        if not isinstance(r, dict):
+            continue
+        if r.get("__reset__"):
+            out = []
+            seen = set()
+            continue
+        key = (r.get("review_run_id"), r.get("quiz_id"))
+        if key not in seen:
+            out.append(r)
+            seen.add(key)
+    return out
 
 
 class TAState(TypedDict, total=False):
@@ -65,6 +88,10 @@ class TAState(TypedDict, total=False):
     grade_result: dict
     user_id: str
     route_reason: str
+    review_mode: bool
+    review_run_id: str
+    review_quizzes: list[dict]
+    review_results: Annotated[list, _review_results_reducer]
 
 
 def _last_human_text(state: dict) -> str:
@@ -124,6 +151,7 @@ def router(state: TAState) -> dict:
     if text.strip().startswith("/assignment"):
         mode = "assignment"
         text = text.strip()[len("/assignment"):].strip()
+    is_review = text.strip().startswith("/review") or text.strip().startswith("开始复习")
     intent = _parse_intent_with_rules(text)
     active_quiz = state.get("active_quiz")
     asks_for_material = bool(re.search(r"(完整代码|代码|答案|思路|伪代码|提示|实现|写法|边写边讲)", text))
@@ -134,6 +162,14 @@ def router(state: TAState) -> dict:
             text,
         )
     )
+    # Starting a review always begins a fresh quiz turn, even if a normal quiz
+    # is currently active.  A review batch is fanned out later with Send.
+    if is_review:
+        wants_new_quiz = True
+    due = store.due_reviews(state.get("user_id") or "default", limit=settings.review_batch_size) if is_review else []
+    # A batch only makes sense with at least two due questions; a single due
+    # question keeps the original sequential quiz flow.
+    review_mode = is_review and len(due) >= 2
     if intent == "quiz":
         if active_quiz and not wants_new_quiz and not text.strip().startswith("/assignment"):
             # Follow-up on the *current* question (asking for code/a hint/an answer).
@@ -159,12 +195,15 @@ def router(state: TAState) -> dict:
         "restrict_code": restrict,
         "user_id": state.get("user_id") or "default",
         "learner_profile": state.get("learner_profile") or {},
+        "review_mode": review_mode,
     }
 
 
 def _route_after_router(state: TAState) -> str:
     intent = state.get("intent")
     if intent == "quiz":
+        if state.get("review_mode"):
+            return "review_prepare"
         return "quiz_gen"
     if intent == "code_check":
         return "code_check"
@@ -190,7 +229,10 @@ def retrieve_node(state: TAState) -> dict:
         for h in result.hits
     ]
     cites = [h.id for h in result.hits]
-    return {"retrieved": retrieved, "citations": cites}
+    # The rewritten variants are echoed for observability; the answer still
+    # cites only the fused top-k chunks.
+    queries = list(getattr(result, "queries", None) or [text])
+    return {"retrieved": retrieved, "citations": cites, "route_reason": "|".join(queries)}
 
 
 def quiz_gen(state: TAState) -> dict:
@@ -203,9 +245,9 @@ def quiz_gen(state: TAState) -> dict:
         due = store.due_reviews(user_id, limit=1)
         q = store.get_question(due[0]) if due else None
         if not q:
-            q = pick_question(text)
+            q = pick_question(text, user_id=user_id)
     else:
-        q = pick_question(text)
+        q = pick_question(text, user_id=user_id)
     errs = validate_quiz(q)
     if errs:
         raise ValueError(f"invalid quiz definition: {errs}")
@@ -225,6 +267,100 @@ def quiz_gen(state: TAState) -> dict:
         "restrict_code": True,
         "retrieved": [],
         "citations": q.get("source_chunk_ids", []),
+    }
+
+
+def review_prepare(state: TAState) -> dict:
+    """Load up to review_batch_size due questions for one parallel batch.
+
+    Called only when the router saw at least two due questions and chose
+    review_mode.  All per-question state is reset here; each branch keeps its
+    own state inside the review subgraph and returns only results.
+    """
+    text = _current_query(state)
+    user_id = state.get("user_id") or "default"
+    due = store.due_reviews(user_id, limit=settings.review_batch_size)
+    quizzes: list[dict] = []
+    for qid in due:
+        q = store.get_question(qid) or BY_ID.get(qid)
+        if not q or validate_quiz(q):
+            continue
+        store.save_question(q)
+        quizzes.append(q)
+    if not quizzes:
+        q = pick_question(text, user_id=user_id)
+        store.save_question(q)
+        quizzes = [q]
+    return {
+        "review_quizzes": quizzes,
+        "review_results": [{"__reset__": True}],
+        "review_run_id": uuid.uuid4().hex[:10],
+        "quiz": {},
+        "active_quiz": None,
+        "quiz_id": "",
+        "attempt_count": 0,
+        "hint_level": 1,
+        "student_answer": "",
+        "student_code": "",
+        "grade_result": {},
+        "guard_hit": False,
+        "guard_reason": "",
+        "restrict_code": True,
+        "retrieved": [],
+        "citations": [],
+    }
+
+
+def _fanout_reviews(state: TAState):
+    """Send one review subgraph branch per due question (true parallel Send)."""
+    return [
+        Send(
+            "review_one",
+            {
+                "rb_quiz": q,
+                "rb_user_id": state.get("user_id") or "default",
+                "rb_run_id": state.get("review_run_id"),
+            },
+        )
+        for q in (state.get("review_quizzes") or [])
+    ]
+
+
+def review_summary(state: TAState) -> dict:
+    """Join: every branch finished; aggregate results into one message."""
+    user_id = state.get("user_id") or "default"
+    run_id = state.get("review_run_id")
+    results = [
+        r
+        for r in (state.get("review_results") or [])
+        if isinstance(r, dict) and r.get("review_run_id") == run_id and r.get("quiz_id")
+    ]
+    order = {q.get("quiz_id"): i for i, q in enumerate(state.get("review_quizzes") or [])}
+    results.sort(key=lambda r: order.get(r.get("quiz_id"), 99))
+    passed_n = sum(1 for r in results if r.get("passed"))
+    lines = [f"本轮复习完成：{len(results)} 题，通过 {passed_n} 题。"]
+    for i, r in enumerate(results, 1):
+        tag = "通过" if r.get("passed") else "未通过"
+        lines.append(
+            f"{i}. {r.get('title') or r.get('quiz_id')}（{r.get('quiz_id')}）：{tag}；"
+            f"{r.get('content', '')}；下次复习：{r.get('interval_days', 1)} 天后。"
+        )
+    if not results:
+        lines.append("没有收到已提交的作答，未写入复习记录。")
+    return {
+        "messages": [AIMessage(content="\n".join(lines), id=f"review-{uuid.uuid4().hex[:10]}")],
+        "learner_profile": store.get_profile(user_id),
+        "review_mode": False,
+        "review_quizzes": [],
+        "review_results": [{"__reset__": True}],
+        "review_run_id": "",
+        "quiz": {},
+        "active_quiz": None,
+        "quiz_id": "",
+        "student_answer": "",
+        "student_code": "",
+        "grade_result": {},
+        "restrict_code": False,
     }
 
 
@@ -388,11 +524,17 @@ def build_graph():
     g.add_node("wait_for_answer", wait_for_answer)
     g.add_node("grade", grade)
     g.add_node("memory_wr", memory_wr)
+    g.add_node("review_prepare", review_prepare)
+    g.add_node("review_one", build_review_subgraph())
+    g.add_node("review_summary", review_summary)
 
     g.add_edge(START, "router")
     g.add_conditional_edges(
         "router", _route_after_router,
-        {"quiz_gen": "quiz_gen", "code_check": "code_check", "retrieve": "retrieve", "generate": "generate"},
+        {
+            "quiz_gen": "quiz_gen", "code_check": "code_check", "retrieve": "retrieve",
+            "generate": "generate", "review_prepare": "review_prepare",
+        },
     )
     g.add_edge("code_check", END)
     g.add_edge("quiz_gen", "hint_policy")
@@ -403,6 +545,9 @@ def build_graph():
     g.add_edge("wait_for_answer", "grade")
     g.add_edge("grade", "memory_wr")
     g.add_edge("memory_wr", END)
+    g.add_conditional_edges("review_prepare", _fanout_reviews, ["review_one"])
+    g.add_edge("review_one", "review_summary")
+    g.add_edge("review_summary", END)
     return g
 
 
@@ -449,4 +594,8 @@ def initial_state(user_id: str = "default", mode: str = "normal") -> dict:
         "guard_reason": "",
         "grade_result": {},
         "user_id": user_id,
+        "review_mode": False,
+        "review_run_id": "",
+        "review_quizzes": [],
+        "review_results": [],
     }

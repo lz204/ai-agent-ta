@@ -139,3 +139,47 @@ def test_second_chat_on_existing_thread_does_not_reset_state(monkeypatch, tmp_pa
     assert vals["attempt_count"] == 5
     humans = [m for m in vals["messages"] if getattr(m, "type", "") == "human"]
     assert [m.content for m in humans] == ["闭包是什么？", "装饰器是什么？"]
+
+
+def test_parallel_review_api_emits_multiple_interrupts_and_resumes_per_id(monkeypatch, tmp_path):
+    """Send review batch: one interrupt event per branch, /state lists them all."""
+    from langgraph.checkpoint.memory import MemorySaver
+
+    _setup(monkeypatch, tmp_path / "batch")
+    shared = gm.build_graph().compile(checkpointer=MemorySaver())
+    monkeypatch.setattr(api, "get_graph", lambda: shared)
+    monkeypatch.setattr(gm, "get_graph", lambda: shared)
+    monkeypatch.setattr(
+        gm, "run_student_code",
+        lambda code, cases, limit, **kw: {"passed": True, "failed_cases": 0, "status": "ok", "total": len(cases)},
+    )
+    for qid in ("q_001", "q_002"):
+        store_mod.save_question(BY_ID[qid])
+        store_mod.schedule_review("u-api", qid, passed=False)
+        with store_mod.db() as conn:
+            conn.execute("UPDATE reviews SET due_at = due_at - 86400 * 3 WHERE quiz_id=?", (qid,))
+    client = TestClient(api.app)
+    r = client.post("/chat", json={"message": "开始复习", "thread_id": "batch-1", "user_id": "u-api"})
+    body = r.text
+    assert body.count("event: interrupt") == 2
+    assert '"pending_count": 2' in body
+    s = client.get("/state/batch-1", params={"user_id": "u-api"}).json()
+    ids = [i["id"] for i in s["interrupts"]]
+    assert len(ids) == 2
+    assert {i["value"]["quiz_id"] for i in s["interrupts"]} == {"q_001", "q_002"}
+    assert s["review_mode"] is True and len(s["review_quizzes"]) == 2
+    # another user cannot read or resume this thread
+    assert client.get("/state/batch-1", params={"user_id": "someone-else"}).status_code == 403
+    assert client.post("/resume", json={"thread_id": "batch-1", "user_id": "someone-else", "answer": "x"}).status_code == 403
+    # resume by explicit interrupt id; remaining branch still pending
+    r2 = client.post("/resume", json={"thread_id": "batch-1", "interrupt_id": ids[0], "answer": "def two_sum(a,b): return []", "user_id": "u-api"})
+    assert r2.status_code == 200
+    assert '"pending_count": 1' in r2.text
+    s2 = client.get("/state/batch-1", params={"user_id": "u-api"}).json()
+    assert [i["id"] for i in s2["interrupts"]] == [ids[1]]
+    r3 = client.post("/resume", json={"thread_id": "batch-1", "answers": {ids[1]: "def is_valid(s): return True"}, "user_id": "u-api"})
+    assert r3.status_code == 200
+    assert '"interrupted": false' in r3.text
+    assert "本轮复习完成：2 题" in r3.text
+    s3 = client.get("/state/batch-1", params={"user_id": "u-api"}).json()
+    assert s3["interrupts"] == [] and s3["review_mode"] is False

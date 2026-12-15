@@ -34,14 +34,17 @@ class Hit:
     rerank_score: float | None = None
 
 
-def rrf_fuse(dense: list[str], sparse: list[str], k: int = 60, top_n: int = 20) -> list[tuple[str, float]]:
+def rrf_fuse_many(ranked_lists: list[list[str]], k: int = 60, top_n: int = 20) -> list[tuple[str, float]]:
+    """Reciprocal-rank fusion over any number of ranked id lists."""
     scores: dict[str, float] = {}
-    for rank, doc_id in enumerate(dense):
-        scores[doc_id] = scores.get(doc_id, 0.0) + 1.0 / (k + rank + 1)
-    for rank, doc_id in enumerate(sparse):
-        scores[doc_id] = scores.get(doc_id, 0.0) + 1.0 / (k + rank + 1)
+    for ranked in ranked_lists:
+        for rank, doc_id in enumerate(ranked):
+            scores[doc_id] = scores.get(doc_id, 0.0) + 1.0 / (k + rank + 1)
     return sorted(scores.items(), key=lambda kv: (-kv[1], kv[0]))[:top_n]
 
+
+def rrf_fuse(dense: list[str], sparse: list[str], k: int = 60, top_n: int = 20) -> list[tuple[str, float]]:
+    return rrf_fuse_many([dense, sparse], k=k, top_n=top_n)
 
 def sparse_dot(q: dict[str, float], d: dict[str, float]) -> float:
     if len(q) > len(d):

@@ -86,6 +86,8 @@ CREATE TABLE IF NOT EXISTS token_usage (
 
 
 _local = threading.local()
+_open_lock = threading.Lock()
+_open_conns: "set[sqlite3.Connection]" = set()
 
 
 def _conn() -> sqlite3.Connection:
@@ -97,6 +99,8 @@ def _conn() -> sqlite3.Connection:
         conn.execute("PRAGMA journal_mode=WAL")
         conn.executescript(SCHEMA)
         _local.conn = conn
+        with _open_lock:
+            _open_conns.add(conn)
     return conn
 
 
@@ -112,12 +116,24 @@ def db():
 
 
 def reset_db() -> None:
+    # Parallel Send branches open per-thread connections; close every one of
+    # them so the SQLite file can be removed/replaced (important on Windows).
     conn = getattr(_local, "conn", None)
     if conn is not None:
         conn.close()
         _local.conn = None
+    with _open_lock:
+        for c in list(_open_conns):
+            try:
+                c.close()
+            except Exception:
+                pass
+        _open_conns.clear()
     if settings.db_path.exists():
-        settings.db_path.unlink()
+        try:
+            settings.db_path.unlink()
+        except PermissionError:
+            pass
 
 
 def default_profile() -> dict:

@@ -171,7 +171,7 @@ TOPIC_KEYWORDS = {
 }
 
 
-def pick_question(user_text: str = "", exclude: set[str] | None = None) -> dict:
+def pick_question(user_text: str = "", exclude: set[str] | None = None, user_id: str = "default") -> dict:
     """Pick a question: keyword match first, then lowest attempt history, else q_001."""
     exclude = exclude or set()
     text = (user_text or "").lower()
@@ -184,7 +184,9 @@ def pick_question(user_text: str = "", exclude: set[str] | None = None) -> dict:
     from app.memory.store import db
 
     with db() as conn:
-        rows = conn.execute("SELECT quiz_id, COUNT(*) n FROM attempts GROUP BY quiz_id").fetchall()
+        rows = conn.execute(
+            "SELECT quiz_id, COUNT(*) n FROM attempts WHERE user_id=? GROUP BY quiz_id", (user_id,)
+        ).fetchall()
     counts = {r["quiz_id"]: r["n"] for r in rows}
     candidates = [q for q in QUESTIONS if q["quiz_id"] not in exclude] or QUESTIONS
     candidates.sort(key=lambda q: (counts.get(q["quiz_id"], 0), q["quiz_id"]))

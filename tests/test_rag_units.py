@@ -1,5 +1,6 @@
 from app.rag.chunking import split_markdown
-from app.rag.index import rrf_fuse, sparse_dot
+from app.rag.index import rrf_fuse, rrf_fuse_many, sparse_dot
+from app.rag import query_rewrite
 from eval.metrics import ndcg_at_k, recall_at_k, reciprocal_rank
 
 
@@ -43,6 +44,38 @@ def test_rrf_fuse_prefers_docs_in_both_lists():
 
 def test_sparse_dot():
     assert sparse_dot({"1": 2.0, "2": 1.0}, {"1": 3.0, "3": 4.0}) == 6.0
+
+
+def test_rrf_fuse_many_merges_any_number_of_rank_lists():
+    fused = rrf_fuse_many([["a", "b"], ["b", "c"], ["b", "a"]], k=60, top_n=3)
+    assert [i for i, _ in fused] == ["b", "a", "c"]
+    assert fused[0][1] > fused[1][1]
+    assert rrf_fuse(["a", "b"], ["b", "a"], k=60, top_n=2) == rrf_fuse_many([["a", "b"], ["b", "a"]], k=60, top_n=2)
+
+
+def test_query_rewrite_dedupe_and_cap():
+    out = query_rewrite._dedupe([" X ", "y", "y", "z", "w"], "x")
+    assert out == ["x", "y", "z", "w"]
+
+
+def test_expand_queries_fails_open_without_llm(monkeypatch):
+    import app.llm as llm_mod
+
+    def boom(*a, **k):
+        raise RuntimeError("no api key")
+
+    monkeypatch.setattr(llm_mod, "invoke_json", boom)
+    assert query_rewrite.expand_queries("闭包是什么？") == ["闭包是什么？"]
+
+
+def test_expand_queries_keeps_original_and_normalizes_variants(monkeypatch):
+    import app.llm as llm_mod
+
+    monkeypatch.setattr(
+        llm_mod, "invoke_json",
+        lambda *a, **k: {"queries": ["闭包 定义", "Closure", "闭包 定义", "x" * 201]},
+    )
+    assert query_rewrite.expand_queries("闭包是什么？") == ["闭包是什么？", "闭包 定义", "Closure"]
 
 
 def test_metrics():

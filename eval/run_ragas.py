@@ -28,6 +28,8 @@ from app.llm import get_llm  # noqa: E402
 
 QA = ROOT / "eval" / "qa_set.jsonl"
 REPORT = ROOT / "eval" / "reports" / "ragas_report.json"
+REFERENCE_CACHE = ROOT / "eval" / "reports" / "ragas_references.json"
+CHUNKS = ROOT / "data" / "index" / "chunks.jsonl"
 
 
 def _install_vertexai_shim() -> None:
@@ -93,20 +95,76 @@ def record(res, msg, elapsed: float) -> None:
 
 
 def _ragas_items(limit: int) -> list[dict]:
+    """Sample questions, generate answers, and attach a reference for recall.
+
+    References are NOT human gold: they are generated once per question from
+    the dataset's gold chunks by the LLM and cached in
+    ``eval/reports/ragas_references.json``.  On failure the gold chunk text is
+    used as an extractive reference.  Both origins are recorded per item.
+    """
     rows = [json.loads(l) for l in QA.read_text(encoding="utf-8").splitlines() if l.strip()]
     # deterministic sample spanning topics
     step = max(1, len(rows) // limit)
     sample = rows[::step][:limit]
+    chunks = {
+        json.loads(l)["id"]: json.loads(l)
+        for l in CHUNKS.read_text(encoding="utf-8").splitlines()
+        if l.strip()
+    }
+    cache = {}
+    if REFERENCE_CACHE.exists():
+        try:
+            cache = json.loads(REFERENCE_CACHE.read_text(encoding="utf-8"))
+        except Exception:
+            cache = {}
     out = []
     for q in sample:
+        gold = [chunks[g] for g in q.get("gold_chunk_ids", []) if g in chunks]
+        ref_entry = cache.get(q["id"])
+        if not ref_entry:
+            ref_text = "\n\n".join(c["text"] for c in gold)
+            source = "gold_chunks_extractive"
+            model_name = ""
+            if gold:
+                try:
+                    prompt = "\n\n".join(f"[{c['id']}] {c['text']}" for c in gold)
+                    reply = get_llm(role="ragas_ref").invoke(
+                        [
+                            {"role": "system", "content": "你是出题老师。只根据给定资料写一段简洁、准确的参考答案；不要编造资料之外的事实，不要输出引用编号。"},
+                            {"role": "user", "content": f"问题：{q['question']}\n\n资料：\n{prompt}"},
+                        ]
+                    )
+                    text = reply.content if isinstance(reply.content, str) else str(reply.content)
+                    if text.strip():
+                        ref_text = text.strip()
+                        source = "llm_from_gold_chunks"
+                        model_name = str(
+                            getattr(reply, "response_metadata", {}).get("model_name") or settings.model_name
+                        )
+                        meta = getattr(reply, "usage_metadata", None) or {}
+                        _usage.append({
+                            "model": model_name, "role": "ragas_ref",
+                            "prompt_tokens": int(meta.get("input_tokens", 0) or 0),
+                            "completion_tokens": int(meta.get("output_tokens", 0) or 0),
+                            "latency_ms": 0.0,
+                        })
+                except Exception:
+                    pass
+            ref_entry = {"reference": ref_text, "source": source, "model": model_name}
+            cache[q["id"]] = ref_entry
         answer, contexts = _generate(q["question"])
         out.append({
             "question": q["question"],
             "answer": answer,
             "contexts": contexts,
-            "ground_truth": "",  # RAGAS context_recall needs a reference; skip when absent
+            "ground_truth": ref_entry.get("reference", ""),
             "id": q["id"],
+            "reference_source": ref_entry.get("source", ""),
+            "reference_model": ref_entry.get("model", ""),
         })
+    if out:
+        REFERENCE_CACHE.parent.mkdir(parents=True, exist_ok=True)
+        REFERENCE_CACHE.write_text(json.dumps(cache, ensure_ascii=False, indent=2), encoding="utf-8")
     return out
 
 
@@ -123,7 +181,7 @@ def main() -> None:
     try:
         from datasets import Dataset
         from ragas import evaluate
-        from ragas.metrics import AnswerRelevancy, ContextPrecision, Faithfulness
+        from ragas.metrics import AnswerRelevancy, ContextPrecision, ContextRecall, Faithfulness
         from ragas.llms import LangchainLLMWrapper
         from ragas.embeddings import BaseRagasEmbeddings
         import langchain_openai  # noqa: F401
@@ -160,9 +218,15 @@ def main() -> None:
         llm = get_llm(role="ragas_judge")
         wrapper = LangchainLLMWrapper(llm)
         ds = Dataset.from_list([
-            {k: v for k, v in it.items() if k != "id"} for it in items
+            {
+                "question": it["question"],
+                "answer": it["answer"],
+                "contexts": it["contexts"],
+                "ground_truth": it["ground_truth"],
+            }
+            for it in items
         ])
-        metrics = [Faithfulness(), AnswerRelevancy(), ContextPrecision()]
+        metrics = [Faithfulness(), AnswerRelevancy(), ContextPrecision(), ContextRecall()]
         # raise_exceptions=True in batch means a single provider hiccup aborts
         # the batch; use False but surface NaN counts through the row values.
         res = evaluate(ds, metrics=metrics, llm=wrapper, embeddings=BgeM3Embeddings(), raise_exceptions=False)
@@ -197,6 +261,10 @@ def main() -> None:
         "judge_request_model": "deepseek-chat",
         "provider_model_names_seen": sorted(model_names),
         "rerank_enabled": settings.rerank_enabled,
+        "multi_query_enabled": settings.multi_query_enabled,
+        "reference_sources": sorted({it.get("reference_source", "") for it in items}),
+        "reference_models": sorted({it.get("reference_model", "") for it in items if it.get("reference_model")}),
+        "reference_cache": str(REFERENCE_CACHE.relative_to(ROOT)).replace("\\", "/"),
         "summary": summary,
         "runs": all_runs,
         "usage": _usage,

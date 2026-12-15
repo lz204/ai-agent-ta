@@ -44,6 +44,8 @@
   .quiz-box { border:1px dashed #c3c9d9; border-radius:8px; padding:10px; font-size:13px; margin-bottom:8px; background:#fbfcff; }
   .quiz-box .prompt { white-space:pre-wrap; margin:6px 0; }
   .quiz-box pre { background:#1e2433; color:#e6e9f2; padding:8px; border-radius:6px; overflow-x:auto; font-size:12px; }
+  .quiz-box.current { border-color:var(--pri); background:#f2f6ff; box-shadow:0 0 0 2px rgba(59,91,219,.12); }
+  .quiz-box .qhead { display:flex; justify-content:space-between; align-items:center; gap:6px; }
   .stages { display:flex; gap:6px; flex-wrap:wrap; margin:6px 0 10px; }
   .stage { font-size:11px; padding:2px 7px; border-radius:4px; background:#eef1f8; color:var(--muted); }
   .stage.active { background:var(--warn); color:#fff; }
@@ -68,6 +70,7 @@
     <span class="pill" id="hint-pill">hint L?</span>
     <span class="pill gray" id="mode-pill">normal</span>
     <span class="pill gray" id="guard-pill">guard 未触发</span>
+    <span class="pill gray" id="user-pill">user —</span>
   </header>
 
   <main class="card">
@@ -98,13 +101,21 @@
 
 <script>
 const $ = (id) => document.getElementById(id);
-const NODE_ORDER = ["router","code_check","quiz_gen","retrieve","hint_policy","generate","output_guard","wait_for_answer","grade","memory_wr"];
-const NODE_LABEL = {router:"路由", code_check:"代码检查", quiz_gen:"出题", retrieve:"检索", hint_policy:"提示策略", generate:"生成", output_guard:"输出保护", wait_for_answer:"等待作答", grade:"判分", memory_wr:"记忆"};
+const NODE_ORDER = ["router","code_check","quiz_gen","review_prepare","retrieve","hint_policy","generate","output_guard","wait_for_answer","review_one","grade","memory_wr","review_summary"];
+const NODE_LABEL = {router:"路由", code_check:"代码检查", quiz_gen:"出题", review_prepare:"准备复习", retrieve:"检索", hint_policy:"提示策略", generate:"生成", output_guard:"输出保护", wait_for_answer:"等待作答", review_one:"并行复习题", grade:"判分", memory_wr:"记忆", review_summary:"复习汇总"};
 
 let threadId = localStorage.getItem("ta_thread") || null;
+let userId = localStorage.getItem("ta_user") || null;
+if (!userId) {
+  userId = (window.crypto && crypto.randomUUID)
+    ? crypto.randomUUID()
+    : "u-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
+  localStorage.setItem("ta_user", userId);
+}
 let waiting = false;
 let interruptId = null;
 let currentQuiz = null;
+let pendingInterrupts = [];   // [{id, quiz}] — one per paused Send branch, first is current
 let streamEl = null;
 let stageState = {};
 
@@ -208,6 +219,56 @@ function renderQuiz(q) {
     (starter ? `<pre>${escapeHtml(starter)}</pre>` : "") +
     `<span class="meta">id: ${escapeHtml(q.quiz_id || "")} · 难度 ${q.difficulty ?? "-"} · 限时 ${q.time_limit_ms ?? "-"}ms${q.is_assignment ? " · 作业" : ""}</span></div>`;
 }
+/* All paused branches (Send review batch): one card per pending question. */
+function renderPendingQuizzes() {
+  if (!pendingInterrupts.length) { $("quiz").textContent = "—"; return; }
+  $("quiz").innerHTML = "";
+  pendingInterrupts.forEach((item, idx) => {
+    const q = item.quiz || {};
+    const box = document.createElement("div");
+    box.className = "quiz-box" + (idx === 0 ? " current" : "");
+    box.innerHTML =
+      `<div class="qhead"><b>${escapeHtml(q.title || "")}</b>` +
+      `<span class="badge">${idx === 0 ? "待答" : "排队"} ${idx + 1}/${pendingInterrupts.length}</span></div>` +
+      `<div class="prompt">${escapeHtml(q.prompt || "")}</div>` +
+      (q.starter ? `<pre>${escapeHtml(q.starter)}</pre>` : "") +
+      `<span class="meta">id: ${escapeHtml(q.quiz_id || "")} · 难度 ${q.difficulty ?? "-"} · 限时 ${q.time_limit_ms ?? "-"}ms${q.is_assignment ? " · 作业" : ""}</span>`;
+    $("quiz").appendChild(box);
+  });
+}
+function currentPending() {
+  return pendingInterrupts.length ? pendingInterrupts[0] : null;
+}
+function syncPendingUI() {
+  const cur = currentPending();
+  if (cur) {
+    waiting = true;
+    interruptId = cur.id;
+    currentQuiz = cur.quiz || null;
+    $("resume").style.display = "inline-block";
+    $("send").disabled = true;
+    const n = pendingInterrupts.length;
+    const title = (cur.quiz && cur.quiz.title) || "当前题目";
+    $("input").placeholder = `待答（1/${n}）：${title} —— 输入答案/代码后点「提交答案」`;
+    $("resume").textContent = n > 1 ? `提交当前题（1/${n}）` : "提交答案";
+  } else {
+    waiting = false;
+    interruptId = null;
+    $("resume").style.display = "none";
+    $("resume").textContent = "提交答案";
+    $("send").disabled = false;
+    $("input").placeholder = "问一个 Python / LangGraph / RAG 问题；/assignment 写一个快排；直接说“给我一道题”开始练习";
+  }
+  renderPendingQuizzes();
+}
+function clearPending() {
+  pendingInterrupts = [];
+  interruptId = null;
+  waiting = false;
+  $("resume").style.display = "none";
+  $("resume").textContent = "提交答案";
+  $("quiz").textContent = "—";
+}
 function renderCitations(hits) {
   if (!hits || !hits.length) { $("cites").textContent = "—"; return; }
   $("cites").innerHTML = "";
@@ -275,6 +336,9 @@ function handleEvent(ev, data) {
     setStages(null, Object.keys(stageState).filter((k) => stageState[k]));
   } else if (ev === "retrieved") {
     renderCitations(data.hits || []);
+    if (data.queries && data.queries.length > 1) {
+      addSystem("多查询改写：" + data.queries.join(" / "));
+    }
   } else if (ev === "hint") {
     $("hint-pill").textContent = "hint L" + data.hint_level;
   } else if (ev === "guard") {
@@ -291,6 +355,13 @@ function handleEvent(ev, data) {
     const ok = !!data.passed;
     flash(ok ? "判分通过" : ("判分未通过：" + (data.error || ((data.failed_cases || 0) + " 个用例失败"))), ok ? "ok" : "warn");
     stageState.wait_for_answer = true;
+  } else if (ev === "review_result") {
+    const ok = !!data.passed;
+    addSystem(`【${data.title || data.quiz_id}】${ok ? "判分通过" : "判分未通过"}` +
+      (data.status && data.status !== "ok" ? `（${data.status}${data.error ? "：" + data.error : ""}）` : "") +
+      (data.error && data.status === "ok" ? `（${data.error}）` : "") +
+      (data.interval_days ? ` · 下次复习 ${data.interval_days} 天后` : ""));
+    flash(ok ? "判分通过" : "判分未通过", ok ? "ok" : "warn");
   } else if (ev === "memory") {
     stageState.memory_wr = true;
   } else if (ev === "token") {
@@ -303,15 +374,20 @@ function handleEvent(ev, data) {
     streamEl.dataset.raw = (streamEl.dataset.raw || "") + (data.delta || "");
     streamEl.textContent = streamEl.dataset.raw;
   } else if (ev === "interrupt") {
-    waiting = true; interruptId = data.interrupt_id;
     const q = data.quiz || (data.payload && data.payload.quiz_id ? data.payload : null);
-    if (q) renderQuiz(q);
-    $("resume").style.display = "inline-block";
-    $("send").disabled = true;
-    addSystem("请在下方输入框中提交你的答案（代码），然后点击「提交答案」");
+    if (data.interrupt_id) {
+      const existing = pendingInterrupts.find((item) => item.id === data.interrupt_id);
+      if (!existing) pendingInterrupts.push({ id: data.interrupt_id, quiz: q });
+      else if (q) existing.quiz = q;
+    } else if (q) {
+      pendingInterrupts.push({ id: null, quiz: q });
+    }
+    syncPendingUI();
     stageState.wait_for_answer = true;
   } else if (ev === "quiz") {
-    renderQuiz(data);
+    // In a review batch each branch has its own queued card; the single-quiz
+    // event only applies when nothing is paused on a Send branch.
+    if (!pendingInterrupts.length) renderQuiz(data);
   } else if (ev === "message") {
     if (data.streamed && streamEl) {
       streamEl.classList.remove("streaming");
@@ -323,13 +399,26 @@ function handleEvent(ev, data) {
     }
   } else if (ev === "done") {
     if (data.thread_id) { threadId = data.thread_id; localStorage.setItem("ta_thread", threadId); }
-    if (!data.interrupted) { waiting = false; interruptId = null; $("resume").style.display = "none"; }
-    $("send").disabled = waiting;
+    if (!data.interrupted) { clearPending(); }
+    else {
+      // Trust the server's pending list: a resumed branch is gone, the rest stay.
+      if (Array.isArray(data.interrupt_ids)) {
+        const known = new Map(pendingInterrupts.map((item) => [item.id, item]));
+        pendingInterrupts = data.interrupt_ids.filter(Boolean)
+          .map((id) => known.get(id) || { id, quiz: null });
+      }
+      syncPendingUI();
+    }
+    if (data.interrupted && pendingInterrupts.length) {
+      addSystem(pendingInterrupts.length > 1
+        ? `共有 ${pendingInterrupts.length} 道复习题待答，请逐题提交（右侧显示队列）。`
+        : "请在下方输入框中提交当前题的答案，然后点击「提交答案」");
+    }
     $("resume").disabled = false;
     setStages(null, Object.keys(stageState).filter((k) => stageState[k]));
     const usage = data.usage || {calls:0, prompt_tokens:0, completion_tokens:0};
     $("state").textContent =
-      `thread: ${threadId}\nintent: ${data.intent ?? "-"} · hint: L${data.hint_level ?? "-"} · attempts: ${data.attempt_count ?? 0}\n` +
+      `thread: ${threadId}\nuser: ${userId}\nintent: ${data.intent ?? "-"} · hint: L${data.hint_level ?? "-"} · attempts: ${data.attempt_count ?? 0}\n` +
       `guard_hit: ${data.guard_hit ? "是" : "否"} · 本会话 ${usage.calls} 次调用 / ${usage.prompt_tokens + usage.completion_tokens} tokens`;
     stageState = {};
   } else if (ev === "error") {
@@ -348,7 +437,7 @@ async function sendText(text) {
   $("send").disabled = true;
   streamEl = null;
   const mode = $("assignment").checked ? "assignment" : "normal";
-  const body = { message: text, mode, thread_id: threadId };
+  const body = { message: text, mode, thread_id: threadId, user_id: userId };
   try {
     const resp = await fetch("/chat", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body) });
     await readSSE(resp, handleEvent);
@@ -361,12 +450,14 @@ async function sendText(text) {
 async function sendResume() {
   const answer = $("input").value.trim();
   if (!answer || !threadId) return;
+  const submitted = currentPending();
+  const submittedId = submitted ? submitted.id : interruptId;
   flash("");
   addMsg("user", answer);
   $("input").value = "";
   $("resume").disabled = true;
   streamEl = null;
-  const body = { thread_id: threadId, answer, interrupt_id: interruptId };
+  const body = { thread_id: threadId, answer, interrupt_id: submittedId, user_id: userId };
   try {
     const resp = await fetch("/resume", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body) });
     await readSSE(resp, handleEvent);
@@ -383,7 +474,8 @@ $("input").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); waiting ? sendResume() : sendText($("input").value.trim()); }
 });
 $("new").addEventListener("click", () => {
-  threadId = null; localStorage.removeItem("ta_thread"); waiting = false; interruptId = null; currentQuiz = null; streamEl = null; stageState = {};
+  threadId = null; localStorage.removeItem("ta_thread"); currentQuiz = null; streamEl = null; stageState = {};
+  clearPending();
   $("chat").innerHTML = ""; $("quiz").textContent = "—"; $("cites").textContent = "—"; $("flash").innerHTML = "";
   $("state").textContent = "尚未开始"; $("hint-pill").textContent = "hint L?"; $("intent-pill").textContent = "intent —";
   $("guard-pill").textContent = "guard 未触发"; $("guard-pill").className = "pill gray";
@@ -393,10 +485,10 @@ $("new").addEventListener("click", () => {
 $("reviews").addEventListener("click", async () => {
   if (waiting) { addSystem("请先提交当前题目的答案"); return; }
   try {
-    const r = await fetch("/reviews").then((r) => r.json());
-    const q = r.questions && r.questions[0];
-    if (q) {
-      addSystem("到期复习题：" + q.title + "（开始复习）");
+    const r = await fetch("/reviews?user_id=" + encodeURIComponent(userId)).then((r) => r.json());
+    const qs = r.questions || [];
+    if (qs.length) {
+      addSystem(`到期复习题：${qs.map((q) => q.title).join("、")}（开始复习；≥2 题时并行出题、逐题作答）`);
       sendText("开始复习");
     } else {
       addSystem("今天没有到期复习题");
@@ -405,7 +497,7 @@ $("reviews").addEventListener("click", async () => {
 });
 $("usage").addEventListener("click", async () => {
   if (!threadId) { addSystem("还没有会话"); return; }
-  const u = await fetch("/usage/" + threadId).then((r) => r.json());
+  const u = await fetch("/usage/" + threadId + "?user_id=" + encodeURIComponent(userId)).then((r) => r.json());
   addSystem(`本会话 ${u.calls} 次调用，prompt ${u.prompt_tokens} tokens，completion ${u.completion_tokens} tokens`);
 });
 
@@ -425,13 +517,15 @@ $("chat").addEventListener("click", (e) => {
 });
 
 async function boot() {
+  $("user-pill").textContent = "user " + userId;
+  $("user-pill").title = "本地逻辑用户 ID（非登录鉴权）";
   try {
     const h = await fetch("/health").then((r) => r.json());
     $("model-pill").textContent = h.model + " · " + (h.index.chunks || 0) + " chunks";
   } catch (e) { $("model-pill").textContent = "offline"; }
   if (threadId) {
     try {
-      const s = await fetch("/state/" + threadId).then((r) => r.json());
+      const s = await fetch("/state/" + threadId + "?user_id=" + encodeURIComponent(userId)).then((r) => r.json());
       for (const m of (s.messages || [])) {
         addMsg(m.role === "human" ? "user" : "ai", m.content);
       }
@@ -442,13 +536,12 @@ async function boot() {
       $("mode-pill").textContent = s.mode || "normal";
       if (s.guard_hit) { $("guard-pill").textContent = "guard 已拦截"; $("guard-pill").className = "pill"; }
       $("state").textContent = `thread: ${threadId}\nintent: ${s.intent ?? "-"} · hint: L${s.hint_level ?? "-"} · attempts: ${s.attempt_count ?? 0}\nguard_hit: ${s.guard_hit ? "是" : "否"}`;
-      if (s.interrupts && s.interrupts.length) {
-        waiting = true; interruptId = s.interrupts[0].id;
-        const payload = s.interrupts[0].value || {};
-        renderQuiz(s.quiz || payload);
-        $("resume").style.display = "inline-block";
-        $("send").disabled = true;
-        addSystem("恢复上次未完成的练习，请提交答案");
+      pendingInterrupts = (s.interrupts || []).map((it) => ({ id: it.id, quiz: it.value || {} }));
+      if (pendingInterrupts.length) {
+        syncPendingUI();
+        addSystem(`恢复上次未完成的练习（待答 ${pendingInterrupts.length} 题），请逐题提交答案`);
+      } else if (s.quiz) {
+        renderQuiz(s.quiz);
       }
     } catch (e) { /* ignore */ }
   }

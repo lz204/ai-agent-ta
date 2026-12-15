@@ -182,6 +182,50 @@ def test_review_picks_due_question(isolated, monkeypatch):
     assert st.values["quiz_id"] == "q_004"
 
 
+def test_review_batch_uses_parallel_send_and_resumes_per_interrupt(isolated, monkeypatch):
+    import app.graph as gm
+
+    monkeypatch.setattr(
+        gm, "run_student_code",
+        lambda code, cases, limit, **kw: {"passed": True, "failed_cases": 0, "status": "ok", "total": len(cases)},
+    )
+    for qid in ("q_001", "q_002", "q_003"):
+        store_mod.save_question(BY_ID[qid])
+        store_mod.schedule_review("u-batch", qid, passed=False)
+        with store_mod.db() as conn:
+            conn.execute("UPDATE reviews SET due_at = due_at - 86400 * 3 WHERE quiz_id=?", (qid,))
+    g = _graph()
+    cfg = {"configurable": {"thread_id": "t-review-batch"}}
+    events = _stream_until_stop(
+        g, initial_state(user_id="u-batch") | {"messages": [HumanMessage(content="开始复习")]}, cfg
+    )
+    interrupts = [i for e in events if "__interrupt__" in e for i in e["__interrupt__"]]
+    assert sorted(i.value["quiz_id"] for i in interrupts) == ["q_001", "q_002", "q_003"]
+    st = g.get_state(cfg)
+    assert st.next == ("review_one", "review_one", "review_one")
+    assert st.values["review_mode"] is True
+    # one branch resumed -> the other two stay pending, no summary yet
+    first = interrupts[0]
+    g.invoke(Command(resume={first.id: "def f():\n    return 1"}), cfg)
+    st = g.get_state(cfg)
+    pending = [i for t in st.tasks if t.result is None for i in (t.interrupts or ())]
+    assert {i.value["quiz_id"] for i in pending} == {"q_002", "q_003"}
+    assert st.next == ("review_one", "review_one")
+    # resume the rest; the join node runs once and writes memory
+    for i in sorted(pending, key=lambda x: x.value["quiz_id"]):
+        g.invoke(Command(resume={i.id: "def f():\n    return 1"}), cfg)
+    st = g.get_state(cfg)
+    assert not st.next
+    assert st.values["review_mode"] is False
+    assert st.values["review_quizzes"] == []
+    assert st.values["review_results"] == []
+    last = st.values["messages"][-1]
+    assert "本轮复习完成：3 题" in last.content
+    with store_mod.db() as conn:
+        n = conn.execute("SELECT COUNT(*) c FROM attempts WHERE user_id='u-batch'").fetchone()["c"]
+    assert n == 3
+
+
 def test_guard_strips_code_in_graph_at_l1(isolated, monkeypatch):
     import app.graph as gm
 

@@ -35,6 +35,14 @@ class Settings:
     embedding_model: str = field(default_factory=lambda: os.getenv("EMBEDDING_MODEL", "bge-m3"))
     reranker_model: str = field(default_factory=lambda: os.getenv("RERANKER_MODEL", "bge-reranker-v2-m3"))
     reranker_dir: str = field(default_factory=lambda: os.getenv("RERANKER_DIR", "bge-reranker-v2-m3"))
+    # Multi-query rewriting (one LLM call generates up to 3 variants; the
+    # original + variants are retrieved and fused with RRF).  Enabled by
+    # default now that it is wired end to end; set MULTI_QUERY_ENABLED=0 to
+    # disable.  It costs one extra LLM call per question and fails open
+    # (rewriter errors -> original query only).
+    multi_query_enabled: bool = field(
+        default_factory=lambda: os.getenv("MULTI_QUERY_ENABLED", "1") == "1"
+    )
     # Measured on the 100-question eval set: rerank lowered Recall@5 from 1.00 to
     # 0.91 and takes ~17s per query on CPU.  Kept available (RERANK_ENABLED=1)
     # for experiments on better-labelled evaluation sets, off by default.
@@ -42,6 +50,8 @@ class Settings:
     top_k_retrieval: int = 20
     top_k_final: int = 5
     rrf_k: int = 60
+    # Parallel Send review: how many due questions to ask in one batch.
+    review_batch_size: int = field(default_factory=lambda: int(os.getenv("REVIEW_BATCH_SIZE", "3")))
     # grading sandbox
     grade_image: str = field(default_factory=lambda: os.getenv("GRADE_IMAGE", "python:3.11-slim"))
     grade_timeout_ms: int = field(default_factory=lambda: int(os.getenv("GRADE_TIMEOUT_MS", "10000")))

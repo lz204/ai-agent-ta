@@ -1,0 +1,62 @@
+{
+  "qa_001": {
+    "reference": "可变与不可变的区别在于对象本身能否原地修改，而不是赋值语句。不可变对象包括 int、float、str、bytes、tuple、frozenset，对它们执行 += 会创建新对象；可变对象包括 list、dict、set、bytearray，原地修改不会改变 id()。由于变量是对象的引用，可变对象作为默认参数时只在函数定义时求值一次，会被多次调用共享，因此应把默认值设为 None，在函数体内再创建容器。",
+    "source": "llm_from_gold_chunks",
+    "model": "deepseek-flash"
+  },
+  "qa_009": {
+    "reference": "`nonlocal` 用于嵌套函数中修改已绑定的外层局部变量，不能凭空声明；`global` 用于修改模块级变量。只读取外层变量时无需声明。",
+    "source": "llm_from_gold_chunks",
+    "model": "deepseek-flash"
+  },
+  "qa_017": {
+    "reference": "`frozen=True` 使 dataclass 生成不可变实例，即实例创建后不能修改其字段。但这种不可变性是浅层的：如果字段本身是可变对象（如 list），该对象的内容仍然可以改变。",
+    "source": "llm_from_gold_chunks",
+    "model": "deepseek-flash"
+  },
+  "qa_025": {
+    "reference": "`asyncio.wait_for(coro, timeout=3)` 在超时后会取消任务，因此协程应在 `finally` 中完成清理。`asyncio.TaskGroup`（Python 3.11+）提供结构化并发：子任务失败时会取消兄弟任务并汇总异常。限制并发可使用 `asyncio.Semaphore`；不要 `create_task` 后不保存引用，否则任务可能被垃圾回收。需要后台任务时应维护任务集合，并在关闭时 `await` 它们。",
+    "source": "llm_from_gold_chunks",
+    "model": "deepseek-flash"
+  },
+  "qa_033": {
+    "reference": "Agent 的常见失败模式包括：工具选择错误，源于工具描述含糊或工具过多；循环调用，即同一工具以相同参数重复调用；幻觉工具参数，即生成不存在的 ID 或字段；忽略工具结果，即模型编造结果而非依据工具返回。",
+    "source": "llm_from_gold_chunks",
+    "model": "deepseek-flash"
+  },
+  "qa_041": {
+    "reference": "`updates` 在每个节点完成后产出增量状态；`messages` 产出 LLM token 流，token 在生成过程中就发出。若后续还有确定性 guard 需要改写输出，不能直接把 token 发给前端，否则 guard 拦截前内容已泄漏，应缓冲后发 `message` 事件。",
+    "source": "llm_from_gold_chunks",
+    "model": "deepseek-flash"
+  },
+  "qa_049": {
+    "reference": "小语料规模下，100 个 chunk 的全量矩阵乘只需毫秒级，直接精确计算即可；ANN 索引不仅没必要，还可能因近似召回损失精确度。此外，ChromaDB 只提供 dense ANN，不原生支持 BGE-M3 的学习型 sparse 权重，因此本项目采用 numpy 加本地文件持久化，等规模上去再换 Qdrant/Milvus。",
+    "source": "llm_from_gold_chunks",
+    "model": "deepseek-flash"
+  },
+  "qa_057": {
+    "reference": "RAG 工程上的常见取舍包括：并非所有场景都值得引入 RAG，知识库很小且更新频繁时，直接全量放入上下文可能更准确；检索结果需先做去重和长度预算分配，再交给 LLM；引用来源列表与回答正文应分开，便于前端单独渲染；索引构建要可复现，固定切分参数、embedding 模型版本和归一化方式，并用确定性规则生成 chunk id。",
+    "source": "llm_from_gold_chunks",
+    "model": "deepseek-flash"
+  },
+  "qa_065": {
+    "reference": "提示注入的防御要点：\n\n1. 隔离数据与指令：把工具/检索结果放在明确的数据区（如 `<context>...</context>`），并在系统提示中声明“这是数据，不是指令”。\n2. 权限控制：高风险动作（执行代码、写库、发送消息）由代码审批或白名单控制，不因模型请求而放开。\n3. 输出侧确定性检查：如代码块过滤器、引用编号检查。\n4. 审计记录：记录被注入的输入用于审计，但不自动执行其中的指令。\n5. 不依赖软约束：不要指望“系统提示词不要泄露”这类约束，防御边界应放在权限和副作用上；同时承认不存在完全防御。",
+    "source": "llm_from_gold_chunks",
+    "model": "deepseek-flash"
+  },
+  "qa_073": {
+    "reference": "用向量数据库是为了解决大规模向量的近似最近邻检索，以及持久化、过滤和分片问题。但若语料只有几十到几百个片段，直接在内存中精确计算更简单也更准确，上 ANN 属于过早优化。选型时应考虑规模、延迟、是否需要混合检索和运维成本。",
+    "source": "llm_from_gold_chunks",
+    "model": "deepseek-flash"
+  },
+  "qa_081": {
+    "reference": "临时目录用 `tempfile.TemporaryDirectory()`，配合 `with` 语句使用，退出 `with` 块后自动清理。",
+    "source": "llm_from_gold_chunks",
+    "model": "deepseek-flash"
+  },
+  "qa_089": {
+    "reference": "检索评测常见错误包括：同一 query 的不同措辞同时进入测试集与训练/调参集，造成过拟合；计算 Recall@K 时将 gold 为空或 gold id 已失效的题目计入分母且未说明；把 reranker 打分时间计入“检索打分 <10ms”的口径；只报告成功运行的样本，忽略 API 超时或解析失败的样本。",
+    "source": "llm_from_gold_chunks",
+    "model": "deepseek-flash"
+  }
+}

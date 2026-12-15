@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from app.config import settings
-from app.rag.index import Hit, HybridIndex
+from app.rag.index import Hit, HybridIndex, rrf_fuse_many
 
 
 @dataclass
@@ -14,6 +14,7 @@ class RetrievalResult:
     dense_rank: list[str]
     sparse_rank: list[str]
     timings_ms: dict[str, float]
+    queries: list[str] = field(default_factory=list)
 
 
 _hybrid_index: HybridIndex | None = None
@@ -39,6 +40,7 @@ def retrieve(
     dense_only: bool = False,
     sparse_only: bool = False,
     use_rerank: bool | None = None,
+    multi_query: bool | None = None,
 ) -> RetrievalResult:
     from app.rag.encoder import get_encoder
 
@@ -50,36 +52,66 @@ def retrieve(
         rerank = use_rerank
     elif rerank is None:
         rerank = settings.rerank_enabled
+    # Multi-query is on by default (MULTI_QUERY_ENABLED=0 turns it off); the
+    # rewriter fails open so retrieval never breaks when the LLM is down.
+    if multi_query is None:
+        multi_query = settings.multi_query_enabled
+    queries = [query]
+    if multi_query:
+        from app.rag.query_rewrite import expand_queries
+
+        queries = expand_queries(query)
     idx = get_index()
     t = {}
     t0 = time.perf_counter()
     enc = get_encoder()
-    q = enc.encode([query])
-    q_dense = q["dense_vecs"][0]
-    q_sparse = q["lexical_weights"][0]
+    encoded = enc.encode(queries)
+    q_dense_list = encoded["dense_vecs"]
+    q_sparse_list = encoded["lexical_weights"]
     t["embed_ms"] = (time.perf_counter() - t0) * 1000
 
     t1 = time.perf_counter()
-    dense_hits = idx.search_dense(q_dense, top_k=k)
+    dense_lists = [idx.search_dense(v, top_k=k) for v in q_dense_list]
     t["dense_ms"] = (time.perf_counter() - t1) * 1000
     t1 = time.perf_counter()
-    sparse_hits = idx.search_sparse(q_sparse, top_k=k)
+    sparse_lists = [idx.search_sparse(w, top_k=k) for w in q_sparse_list]
     t["sparse_ms"] = (time.perf_counter() - t1) * 1000
+    dense_hits = dense_lists[0]
+    sparse_hits = sparse_lists[0]
 
     if dense_only:
         hits = [
             Hit(id=i, score=s, chunk=idx.by_id[i], dense_score=s)
             for i, s in dense_hits[:final_k]
         ]
-        return RetrievalResult(hits, [i for i, _ in dense_hits], [i for i, _ in sparse_hits], t)
+        return RetrievalResult(hits, [i for i, _ in dense_hits], [i for i, _ in sparse_hits], t, queries)
     if sparse_only:
         hits = [
             Hit(id=i, score=s, chunk=idx.by_id[i], sparse_score=s)
             for i, s in sparse_hits[:final_k]
         ]
-        return RetrievalResult(hits, [i for i, _ in dense_hits], [i for i, _ in sparse_hits], t)
+        return RetrievalResult(hits, [i for i, _ in dense_hits], [i for i, _ in sparse_hits], t, queries)
 
-    hits = idx.hybrid(q_dense, q_sparse, top_k=k, rrf_k=settings.rrf_k)
+    # (dense, sparse) rank lists for every query variant -> one RRF pass.
+    fused = rrf_fuse_many(
+        [[i for i, _ in hits_] for hits_ in dense_lists]
+        + [[i for i, _ in hits_] for hits_ in sparse_lists],
+        k=settings.rrf_k,
+        top_n=k,
+    )
+    # Report the best per-variant dense/sparse score for each fused hit.
+    dense_score: dict[str, float] = {}
+    for hits_ in dense_lists:
+        for i, s in hits_:
+            dense_score[i] = max(dense_score.get(i, float("-inf")), s)
+    sparse_score: dict[str, float] = {}
+    for hits_ in sparse_lists:
+        for i, s in hits_:
+            sparse_score[i] = max(sparse_score.get(i, float("-inf")), s)
+    hits = [
+        Hit(id=i, score=s, chunk=idx.by_id[i], dense_score=dense_score.get(i), sparse_score=sparse_score.get(i))
+        for i, s in fused
+    ]
 
     if rerank and hits:
         from app.rag.reranker import get_reranker
@@ -94,4 +126,4 @@ def retrieve(
     else:
         t["rerank_ms"] = 0.0
     hits = hits[:final_k]
-    return RetrievalResult(hits, [i for i, _ in dense_hits], [i for i, _ in sparse_hits], t)
+    return RetrievalResult(hits, [i for i, _ in dense_hits], [i for i, _ in sparse_hits], t, queries)

@@ -36,6 +36,50 @@ def _interrupt_of(chunk: dict):
         return None
 
 
+def _pending_interrupts(snapshot) -> list:
+    """Interrupts on tasks that are still pending (not completed branches).
+
+    ``snapshot.interrupts`` and completed tasks keep old interrupt records in
+    LangGraph, so filter on ``task.result is None`` and dedupe by id.  A fake
+    snapshot without ``tasks`` simply yields no pending interrupts.
+    """
+    out = []
+    seen = set()
+    try:
+        tasks = getattr(snapshot, "tasks", None) or []
+    except Exception:
+        tasks = []
+    for task in tasks:
+        if getattr(task, "result", None) is not None:
+            continue
+        for i in (getattr(task, "interrupts", ()) or ()):
+            iid = getattr(i, "id", None)
+            if iid and iid not in seen:
+                seen.add(iid)
+                out.append(i)
+    if not out:
+        try:
+            for i in (getattr(snapshot, "interrupts", None) or ()):
+                iid = getattr(i, "id", None)
+                if iid and iid not in seen:
+                    seen.add(iid)
+                    out.append(i)
+        except Exception:
+            pass
+    return out
+
+
+def _check_owner(vals: dict, requested: str | None) -> None:
+    """Logical thread ownership check (no real authentication).
+
+    Threads created before multi-user support carry ``default``; they may be
+    adopted by the first explicit user id so old local history stays usable.
+    """
+    owner = str(vals.get("user_id") or "default")
+    if requested and owner != "default" and requested != owner:
+        raise HTTPException(403, "thread belongs to another user")
+
+
 def _run_stream(thread_id: str, payload, mode: str = "normal", user_id: str = "default", is_new: bool = True):
     """Generator yielding SSE strings; runs graph.stream inside a lock."""
     graph = get_graph()
@@ -58,6 +102,10 @@ def _run_stream(thread_id: str, payload, mode: str = "normal", user_id: str = "d
                 inp = {"messages": [HumanMessage(content=payload)], "mode": mode}
                 if mode == "assignment":
                     inp["restrict_code"] = True
+                # Adopt an old anonymous thread on the first explicit user id;
+                # otherwise keep whatever owner the thread already has.
+                if str(existing.get("user_id") or "default") != user_id:
+                    inp["user_id"] = user_id
             else:
                 state = initial_state(user_id=user_id, mode=mode)
                 state["messages"] = [HumanMessage(content=payload)]
@@ -69,7 +117,7 @@ def _run_stream(thread_id: str, payload, mode: str = "normal", user_id: str = "d
             inp = payload
 
         final_state = None
-        interrupted = None
+        pending = []
         emitted_tokens = False
         with _graph_lock:
             for item in graph.stream(inp, cfg, stream_mode=["updates", "messages"]):
@@ -102,7 +150,6 @@ def _run_stream(thread_id: str, payload, mode: str = "normal", user_id: str = "d
                 if "__interrupt__" in chunk:
                     # Emitted after the quiz prompt message below, so the UI shows
                     # the question before the answer box.
-                    interrupted = _interrupt_of(chunk)
                     continue
                 for node, update in chunk.items():
                     if not isinstance(update, dict):
@@ -130,7 +177,8 @@ def _run_stream(thread_id: str, payload, mode: str = "normal", user_id: str = "d
                                         "snippet": str(r.get("text", ""))[:300],
                                     }
                                     for r in got
-                                ]
+                                ],
+                                "queries": [q for q in str(update.get("route_reason") or "").split("|") if q],
                             },
                         )
                     elif node == "hint_policy":
@@ -143,13 +191,19 @@ def _run_stream(thread_id: str, payload, mode: str = "normal", user_id: str = "d
                     elif node == "grade":
                         gr = update.get("grade_result") or {}
                         yield _sse("grade", gr)
+                    elif node == "review_one":
+                        for res in (update.get("review_results") or []):
+                            if isinstance(res, dict) and res.get("quiz_id"):
+                                yield _sse("review_result", res)
                     elif node == "memory_wr":
                         yield _sse("memory", {"status": "written"})
-                    elif node in ("generate", "code_check", "quiz_gen", "wait_for_answer", "memory_wr"):
+                    elif node in ("generate", "code_check", "quiz_gen", "wait_for_answer", "memory_wr", "review_prepare", "review_summary"):
                         # final text is emitted once below from the checkpoint
                         pass
                     yield _sse("node", {"node": node})
-            final_state = graph.get_state(cfg).values
+            snap = graph.get_state(cfg)
+            final_state = getattr(snap, "values", None) or {}
+            pending = _pending_interrupts(snap)
             # persist usage rows collected by llm wrappers
             try:
                 from app import llm
@@ -182,11 +236,14 @@ def _run_stream(thread_id: str, payload, mode: str = "normal", user_id: str = "d
                         "streamed": emitted_tokens,
                     },
                 )
-            if interrupted is not None:
-                payload_data = interrupted.value if interrupted else {}
+            # One interrupt event per pending branch.  The UI queues them and
+            # resumes each by its own interrupt id; for a single quiz this is
+            # identical to the old behaviour.
+            for i in pending:
+                payload_data = getattr(i, "value", None) or {}
                 yield _sse(
                     "interrupt",
-                    {"interrupt_id": getattr(interrupted, "id", None), "payload": payload_data},
+                    {"interrupt_id": getattr(i, "id", None), "payload": payload_data},
                 )
             quiz = final_state.get("quiz") or final_state.get("active_quiz")
             if final_state.get("intent") == "quiz" and quiz:
@@ -200,7 +257,9 @@ def _run_stream(thread_id: str, payload, mode: str = "normal", user_id: str = "d
                 "attempt_count": (final_state or {}).get("attempt_count"),
                 "guard_hit": (final_state or {}).get("guard_hit"),
                 "guard_reason": (final_state or {}).get("guard_reason", ""),
-                "interrupted": bool(interrupted),
+                "interrupted": bool(pending),
+                "pending_count": len(pending),
+                "interrupt_ids": [getattr(i, "id", None) for i in pending],
                 "usage": store.usage_summary(thread_id),
             },
         )
@@ -224,17 +283,24 @@ async def chat(request: Request):
         raise HTTPException(400, "message is required")
     thread_id = str(body.get("thread_id") or uuid.uuid4().hex)
     mode = body.get("mode") or "normal"
-    user_id = str(body.get("user_id") or "default")
+    requested_user = body.get("user_id")
+    owner = None
 
     # If the thread is paused at an interrupt, a new /chat message is ambiguous.
     try:
         st = get_graph().get_state({"configurable": {"thread_id": thread_id}})
         if st.next:
             raise HTTPException(409, "thread is waiting for an answer; use /resume")
+        owner = (st.values or {}).get("user_id")
+        if requested_user:
+            _check_owner(st.values or {}, str(requested_user))
     except HTTPException:
         raise
     except Exception:
         pass
+    # No explicit id keeps the thread's existing owner (legacy clients/tests);
+    # an explicit id on a default-owned thread adopts it.
+    user_id = str(requested_user or owner or "default")
 
     return StreamingResponse(
         _run_stream(thread_id, message, mode=mode, user_id=user_id, is_new=True),
@@ -249,26 +315,60 @@ async def resume(request: Request):
     thread_id = str(body.get("thread_id") or "")
     answer = str(body.get("answer") or "")
     interrupt_id = body.get("interrupt_id")
+    answers = body.get("answers")
     if not thread_id:
         raise HTTPException(400, "thread_id is required")
-    resume_val = {interrupt_id: answer} if interrupt_id else answer
+    cfg = {"configurable": {"thread_id": thread_id}}
+    try:
+        st = get_graph().get_state(cfg)
+        vals = st.values or {}
+        requested = body.get("user_id")
+        if requested:
+            _check_owner(vals, str(requested))
+            # Do not call update_state here: on a paused graph it can clear the
+            # pending interrupt.  Adoption of an anonymous thread happens on
+            # the next /chat, which merges user_id as normal graph input.
+    except HTTPException:
+        raise
+    except Exception:
+        pass
+    if isinstance(answers, dict) and answers:
+        resume_val = {str(k): str(v) for k, v in answers.items()}
+    elif interrupt_id:
+        resume_val = {str(interrupt_id): answer}
+    else:
+        resume_val = answer
     return StreamingResponse(
-        _run_stream(thread_id, Command(resume=resume_val), is_new=False),
+        _run_stream(
+            thread_id, Command(resume=resume_val),
+            user_id=str(body.get("user_id") or "default"), is_new=False,
+        ),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
 
 @app.get("/state/{thread_id}")
-async def get_state(thread_id: str):
+async def get_state(thread_id: str, user_id: str | None = None):
     st = get_graph().get_state({"configurable": {"thread_id": thread_id}})
     vals = st.values or {}
+    if user_id:
+        try:
+            _check_owner(vals, user_id)
+        except HTTPException:
+            raise
     interrupts = []
-    for task in (st.tasks or []):
-        for i in (getattr(task, "interrupts", ()) or ()):
-            interrupts.append({"id": getattr(i, "id", None), "value": getattr(i, "value", None)})
+    for i in _pending_interrupts(st):
+        interrupts.append({"id": getattr(i, "id", None), "value": getattr(i, "value", None)})
+    review_quizzes = []
+    for q in (vals.get("review_quizzes") or []):
+        if isinstance(q, dict) and q.get("quiz_id"):
+            review_quizzes.append(public_quiz(q))
     return {
         "thread_id": thread_id,
+        "user_id": vals.get("user_id") or "default",
+        "review_mode": bool(vals.get("review_mode")),
+        "review_quizzes": review_quizzes,
         "next": list(st.next or []),
         "interrupts": interrupts,
         "intent": vals.get("intent"),
@@ -313,7 +413,15 @@ async def health():
 
 
 @app.get("/usage/{thread_id}")
-async def usage(thread_id: str):
+async def usage(thread_id: str, user_id: str | None = None):
+    if user_id:
+        try:
+            st = get_graph().get_state({"configurable": {"thread_id": thread_id}})
+            _check_owner(st.values or {}, user_id)
+        except HTTPException:
+            raise
+        except Exception:
+            pass
     return store.usage_summary(thread_id)
 
 
