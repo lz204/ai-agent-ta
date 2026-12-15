@@ -24,16 +24,46 @@ sys.path.insert(0, str(ROOT))
 
 from app.config import settings  # noqa: E402
 from app.rag.retrieve import retrieve  # noqa: E402
-from app.llm import get_llm, extract_json, usage_log  # noqa: E402
+from app.llm import get_llm  # noqa: E402
 
 QA = ROOT / "eval" / "qa_set.jsonl"
 REPORT = ROOT / "eval" / "reports" / "ragas_report.json"
 
 
+def _install_vertexai_shim() -> None:
+    """Make ragas 0.2.15 importable on langchain-community >= 0.4 (no-op if present)."""
+    import sys
+    import types
+
+    try:
+        from langchain_community.chat_models.vertexai import ChatVertexAI  # noqa: F401
+
+        return
+    except Exception:
+        pass
+    mod = types.ModuleType("langchain_community.chat_models.vertexai")
+
+    class ChatVertexAI:  # noqa: D401 - placeholder used only for isinstance checks
+        """Stub for the removed Vertex AI chat model."""
+
+    mod.ChatVertexAI = ChatVertexAI
+    sys.modules["langchain_community.chat_models.vertexai"] = mod
+    try:
+        import langchain_community.llms as _llms
+
+        if not hasattr(_llms, "VertexAI"):
+            class VertexAI:
+                """Stub for the removed Vertex AI LLM."""
+
+            _llms.VertexAI = VertexAI
+    except Exception:
+        pass
+
+
 def _generate(question: str) -> tuple[str, list[str]]:
     from langchain_core.messages import HumanMessage  # noqa: F401
 
-    res = retrieve(question, rerank=True)
+    res = retrieve(question)
     contexts = [h.chunk.text for h in res.hits]
     ctx = "\n\n".join(f"[{h.id}] {h.chunk.title_path}\n{h.chunk.text}" for h in res.hits)
     llm = get_llm(role="ragas_gen")
@@ -85,6 +115,11 @@ def main() -> None:
     ap.add_argument("--limit", type=int, default=12)
     ap.add_argument("--repeats", type=int, default=3)
     args = ap.parse_args()
+    # Compatibility shim: ragas 0.2.15 imports ChatVertexAI from
+    # langchain_community.chat_models.vertexai, which was removed in
+    # langchain-community 0.4.x.  The class is unused by our metrics, so a
+    # minimal stub lets ragas import cleanly without downgrading LangChain.
+    _install_vertexai_shim()
     try:
         from datasets import Dataset
         from ragas import evaluate
@@ -161,6 +196,7 @@ def main() -> None:
         "repeats": args.repeats,
         "judge_request_model": "deepseek-chat",
         "provider_model_names_seen": sorted(model_names),
+        "rerank_enabled": settings.rerank_enabled,
         "summary": summary,
         "runs": all_runs,
         "usage": _usage,

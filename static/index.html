@@ -5,35 +5,58 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>AI Agent 学习助教</title>
 <style>
-  :root { --bg:#f4f6fb; --card:#fff; --ink:#1f2430; --muted:#6b7280; --pri:#3b5bdb; --pri2:#5c7cfa; --ok:#12b886; --bad:#e03131; --warn:#f08c00; }
+  :root { --bg:#f4f6fb; --card:#fff; --ink:#1f2430; --muted:#6b7280; --pri:#3b5bdb; --pri2:#5c7cfa; --ok:#12b886; --bad:#e03131; --warn:#f08c00; --line:#e3e7f0; }
   * { box-sizing: border-box; }
   body { margin:0; font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; background:var(--bg); color:var(--ink); }
-  .wrap { max-width: 1080px; margin: 0 auto; padding: 16px; display:grid; grid-template-columns: 1fr 280px; gap:16px; }
-  @media (max-width: 860px) { .wrap { grid-template-columns: 1fr; } }
-  header { grid-column: 1 / -1; display:flex; align-items:center; gap:12px; }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 16px; display:grid; grid-template-columns: 1fr 320px; gap:16px; }
+  @media (max-width: 900px) { .wrap { grid-template-columns: 1fr; } }
+  header { grid-column: 1 / -1; display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
   header h1 { font-size: 18px; margin:0; }
-  .pill { font-size:12px; padding:2px 8px; border-radius:999px; background:#e7edff; color:var(--pri); }
+  .pill { font-size:12px; padding:3px 9px; border-radius:999px; background:#e7edff; color:var(--pri); white-space:nowrap; }
+  .pill.gray { background:#eef1f6; color:var(--muted); }
   .card { background:var(--card); border-radius:12px; box-shadow:0 2px 10px rgba(15,23,42,.06); padding:14px; }
-  #chat { height: 62vh; overflow-y:auto; display:flex; flex-direction:column; gap:10px; padding:4px; }
-  .msg { max-width: 88%; padding:9px 12px; border-radius:10px; white-space:pre-wrap; word-break:break-word; line-height:1.55; font-size:14px; }
-  .user { align-self:flex-end; background:var(--pri); color:#fff; }
+  #chat { height: 60vh; min-height:320px; overflow-y:auto; display:flex; flex-direction:column; gap:10px; padding:4px; }
+  .msg { max-width: 92%; padding:10px 13px; border-radius:10px; line-height:1.6; font-size:14px; word-break:break-word; }
+  .user { align-self:flex-end; background:var(--pri); color:#fff; white-space:pre-wrap; }
   .ai { align-self:flex-start; background:#eef1f8; }
-  .sys { align-self:center; background:#fff4e6; color:#a86100; font-size:12px; }
+  .sys { align-self:center; background:#fff4e6; color:#a86100; font-size:12px; max-width:100%; }
   .meta { font-size:12px; color:var(--muted); margin-top:4px; }
-  textarea { width:100%; min-height:64px; padding:10px; border:1px solid #d7dce6; border-radius:8px; resize:vertical; font-size:14px; }
+  .ai h4, .ai h5, .ai h6 { margin:8px 0 4px; font-size:15px; }
+  .ai p { margin:6px 0; }
+  .ai ul { margin:4px 0; padding-left:20px; }
+  .ai code { background:#e2e7f3; padding:1px 4px; border-radius:3px; font-size:13px; font-family:Consolas, "Courier New", monospace; }
+  .ai pre { position:relative; background:#1e2433; color:#e6e9f2; padding:10px 12px; border-radius:8px; overflow-x:auto; margin:8px 0; }
+  .ai pre code { background:transparent; padding:0; color:inherit; font-size:12.5px; white-space:pre; }
+  .code-copy { position:absolute; top:6px; right:6px; padding:2px 7px; font-size:11px; background:#3a4358; color:#fff; border:0; border-radius:4px; cursor:pointer; }
+  .cite-chip { display:inline-block; background:#dbe4ff; color:#2f4bd1; border:1px solid #b9c7ff; border-radius:4px; padding:0 4px; margin:0 1px; font-size:11px; cursor:pointer; vertical-align:baseline; }
+  .cite-chip:hover { background:#c5d2ff; }
+  .streaming::after { content:"▍"; animation: blink 1s step-start infinite; color:var(--muted); }
+  @keyframes blink { 50% { opacity:0; } }
+  textarea { width:100%; min-height:64px; padding:10px; border:1px solid #d7dce6; border-radius:8px; resize:vertical; font-size:14px; font-family:inherit; }
   .row { display:flex; gap:8px; align-items:center; margin-top:8px; flex-wrap:wrap; }
   button { padding:8px 14px; border:0; border-radius:8px; background:var(--pri); color:#fff; cursor:pointer; font-size:14px; }
   button.ghost { background:#edf0f7; color:var(--ink); }
+  button.small { padding:4px 9px; font-size:12px; }
   button:disabled { opacity:.5; cursor:not-allowed; }
   label.toggle { font-size:13px; display:flex; align-items:center; gap:6px; color:var(--muted); }
   .side h3 { font-size:14px; margin:0 0 8px; }
-  .kv { font-size:12px; color:var(--muted); line-height:1.7; }
-  .badge { display:inline-block; padding:1px 6px; border-radius:4px; font-size:11px; background:#eef1f8; }
-  .quiz-box { border:1px dashed #c3c9d9; border-radius:8px; padding:10px; font-size:13px; margin-bottom:8px; }
-  .stages { display:flex; gap:6px; flex-wrap:wrap; margin:8px 0; }
-  .stage { font-size:11px; padding:2px 6px; border-radius:4px; background:#eef1f8; color:var(--muted); }
-  .stage.active { background:var(--pri); color:#fff; }
+  .kv { font-size:12px; color:var(--muted); line-height:1.75; white-space:pre-wrap; }
+  .quiz-box { border:1px dashed #c3c9d9; border-radius:8px; padding:10px; font-size:13px; margin-bottom:8px; background:#fbfcff; }
+  .quiz-box .prompt { white-space:pre-wrap; margin:6px 0; }
+  .quiz-box pre { background:#1e2433; color:#e6e9f2; padding:8px; border-radius:6px; overflow-x:auto; font-size:12px; }
+  .stages { display:flex; gap:6px; flex-wrap:wrap; margin:6px 0 10px; }
+  .stage { font-size:11px; padding:2px 7px; border-radius:4px; background:#eef1f8; color:var(--muted); }
+  .stage.active { background:var(--warn); color:#fff; }
   .stage.done { background:#d3f9d8; color:#087f5b; }
+  .cite-item { border:1px solid var(--line); border-radius:8px; padding:8px; margin-bottom:6px; font-size:12px; cursor:pointer; }
+  .cite-item:hover { border-color:#b9c7ff; background:#f5f8ff; }
+  .cite-item.highlight { border-color:var(--pri); background:#eef2ff; }
+  .cite-item b { font-size:12px; color:var(--ink); }
+  .cite-item .snippet { color:var(--muted); margin-top:3px; white-space:pre-wrap; }
+  .badge { display:inline-block; padding:1px 6px; border-radius:4px; font-size:11px; background:#eef1f8; color:var(--muted); }
+  .banner { font-size:12px; padding:6px 9px; border-radius:6px; margin-bottom:8px; }
+  .banner.warn { background:#fff4e6; color:#a86100; border:1px solid #ffd8a8; }
+  .banner.ok { background:#e6fcf5; color:#087f5b; border:1px solid #96f2d7; }
 </style>
 </head>
 <body>
@@ -41,11 +64,15 @@
   <header>
     <h1>AI Agent 学习助教</h1>
     <span class="pill" id="model-pill">loading…</span>
+    <span class="pill" id="intent-pill">intent —</span>
     <span class="pill" id="hint-pill">hint L?</span>
+    <span class="pill gray" id="mode-pill">normal</span>
+    <span class="pill gray" id="guard-pill">guard 未触发</span>
   </header>
 
   <main class="card">
     <div class="stages" id="stages"></div>
+    <div id="flash"></div>
     <div id="chat"></div>
     <textarea id="input" placeholder="问一个 Python / LangGraph / RAG 问题；/assignment 写一个快排；直接说“给我一道题”开始练习"></textarea>
     <div class="row">
@@ -55,6 +82,7 @@
       <label class="toggle"><input type="checkbox" id="assignment"> 作业模式</label>
       <button id="reviews" class="ghost">今日复习</button>
       <button id="usage" class="ghost">用量</button>
+      <span class="meta" style="margin-left:auto">Enter 发送 · Shift+Enter 换行</span>
     </div>
   </main>
 
@@ -62,7 +90,7 @@
     <h3>会话状态</h3>
     <div class="kv" id="state">尚未开始</div>
     <h3 style="margin-top:14px">题目</h3>
-    <div id="quiz"></div>
+    <div id="quiz">—</div>
     <h3 style="margin-top:14px">引用来源</h3>
     <div id="cites" class="kv">—</div>
   </aside>
@@ -70,15 +98,74 @@
 
 <script>
 const $ = (id) => document.getElementById(id);
+const NODE_ORDER = ["router","code_check","quiz_gen","retrieve","hint_policy","generate","output_guard","wait_for_answer","grade","memory_wr"];
+const NODE_LABEL = {router:"路由", code_check:"代码检查", quiz_gen:"出题", retrieve:"检索", hint_policy:"提示策略", generate:"生成", output_guard:"输出保护", wait_for_answer:"等待作答", grade:"判分", memory_wr:"记忆"};
+
 let threadId = localStorage.getItem("ta_thread") || null;
 let waiting = false;
 let interruptId = null;
 let currentQuiz = null;
+let streamEl = null;
+let stageState = {};
 
+/* ---------- tiny safe markdown renderer ---------- */
+function escapeHtml(s) {
+  return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+const CITE_RE = /\[([\w\u4e00-\u9fff.-]+#\d+)\]/g;
+function renderInline(text) {
+  // split out inline code first so formatting never touches it
+  const parts = String(text).split(/(`[^`\n]+`)/g);
+  return parts.map((p) => {
+    if (p.startsWith("`") && p.endsWith("`") && p.length >= 2) {
+      return `<code>${escapeHtml(p.slice(1, -1))}</code>`;
+    }
+    let s = escapeHtml(p);
+    s = s.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
+    s = s.replace(CITE_RE, (m, id) => `<span class="cite-chip" data-cite="${escapeHtml(id)}">${escapeHtml(id)}</span>`);
+    return s;
+  }).join("");
+}
+function renderMarkdown(text) {
+  const src = String(text || "");
+  const fence = /```([\w+-]*)[ \t]*\n([\s\S]*?)```/g;
+  let out = "";
+  let last = 0;
+  let m;
+  const renderProse = (chunk) => {
+    const lines = chunk.split("\n");
+    let html = "";
+    let list = false;
+    const closeList = () => { if (list) { html += "</ul>"; list = false; } };
+    for (const rawLine of lines) {
+      const line = rawLine.replace(/\s+$/, "");
+      const h = line.match(/^(#{1,6})\s+(.*)$/);
+      const li = line.match(/^\s*[-*]\s+(.*)$/);
+      if (h) { closeList(); html += `<h${Math.min(6, h[1].length + 2)}>${renderInline(h[2])}</h${Math.min(6, h[1].length + 2)}>`; }
+      else if (li) { if (!list) { html += "<ul>"; list = true; } html += `<li>${renderInline(li[1])}</li>`; }
+      else if (line.trim() === "") { closeList(); html += "<br>"; }
+      else { closeList(); html += `<span>${renderInline(line)}</span><br>`; }
+    }
+    closeList();
+    return html;
+  };
+  while ((m = fence.exec(src)) !== null) {
+    if (m.index > last) out += renderProse(src.slice(last, m.index));
+    const lang = m[1] || "";
+    out += `<pre><button class="code-copy" type="button">复制</button><code data-lang="${escapeHtml(lang)}">${escapeHtml(m[2])}</code></pre>`;
+    last = m.index + m[0].length;
+  }
+  if (last < src.length) out += renderProse(src.slice(last));
+  if (!out.trim()) out = "<br>";
+  return out;
+}
+
+/* ---------- ui helpers ---------- */
 function addMsg(cls, text, meta) {
   const div = document.createElement("div");
   div.className = "msg " + cls;
-  div.textContent = text;
+  if (cls === "ai") { div.innerHTML = renderMarkdown(text); }
+  else { div.textContent = text; }
   if (meta) {
     const m = document.createElement("div");
     m.className = "meta"; m.textContent = meta;
@@ -88,23 +175,68 @@ function addMsg(cls, text, meta) {
   $("chat").scrollTop = $("chat").scrollHeight;
   return div;
 }
-
-function setStages(nodes) {
-  const all = ["router","retrieve","hint_policy","generate","output_guard","interrupt","grade","memory_wr"];
+function addSystem(text) { return addMsg("sys", text); }
+function flash(text, kind) {
+  $("flash").innerHTML = "";
+  if (!text) return;
+  const d = document.createElement("div");
+  d.className = "banner " + (kind || "warn");
+  d.textContent = text;
+  $("flash").appendChild(d);
+}
+function setStages(activeNode, doneNodes) {
+  doneNodes = doneNodes || [];
   $("stages").innerHTML = "";
-  let idx = -1;
-  all.forEach((n, i) => {
+  for (const n of NODE_ORDER) {
     const s = document.createElement("span");
-    s.className = "stage" + (nodes.includes(n) ? " done" : "");
-    s.textContent = n;
+    let cls = "stage";
+    if (n === activeNode) cls += " active";
+    else if (doneNodes.includes(n)) cls += " done";
+    s.className = cls;
+    s.title = n;
+    s.textContent = NODE_LABEL[n] || n;
     $("stages").appendChild(s);
+  }
+}
+function renderQuiz(q) {
+  if (!q) { $("quiz").textContent = "—"; return; }
+  currentQuiz = q;
+  const starter = q.starter || "";
+  $("quiz").innerHTML =
+    `<div class="quiz-box"><b>${escapeHtml(q.title || "")}</b>` +
+    `<div class="prompt">${escapeHtml(q.prompt || "")}</div>` +
+    (starter ? `<pre>${escapeHtml(starter)}</pre>` : "") +
+    `<span class="meta">id: ${escapeHtml(q.quiz_id || "")} · 难度 ${q.difficulty ?? "-"} · 限时 ${q.time_limit_ms ?? "-"}ms${q.is_assignment ? " · 作业" : ""}</span></div>`;
+}
+function renderCitations(hits) {
+  if (!hits || !hits.length) { $("cites").textContent = "—"; return; }
+  $("cites").innerHTML = "";
+  for (const h of hits) {
+    const d = document.createElement("div");
+    d.className = "cite-item";
+    d.dataset.cite = h.id;
+    d.innerHTML = `<b>${escapeHtml(h.id || "")}</b> <span class="badge">${h.score != null ? Number(h.score).toFixed(3) : "-"}</span>` +
+      `<div>${escapeHtml(h.title || "")}</div>` +
+      `<div class="snippet">${escapeHtml(h.snippet || "")}…</div>`;
+    d.addEventListener("click", () => highlightCite(h.id));
+    $("cites").appendChild(d);
+  }
+}
+function highlightCite(id) {
+  document.querySelectorAll(".cite-item").forEach((el) => {
+    el.classList.toggle("highlight", el.dataset.cite === id);
   });
+  const target = document.querySelector(`.cite-item[data-cite="${CSS.escape(id)}"]`);
+  if (target) target.scrollIntoView({block:"nearest", behavior:"smooth"});
 }
 
+/* ---------- SSE ---------- */
 async function readSSE(resp, onEvent) {
   if (!resp.ok) {
-    const t = await resp.text();
-    addMsg("sys", "请求失败：" + t);
+    let t = "";
+    try { t = await resp.text(); } catch (e) {}
+    addSystem("请求失败：" + (t || resp.status));
+    $("send").disabled = false;
     return;
   }
   const reader = resp.body.getReader();
@@ -117,117 +249,208 @@ async function readSSE(resp, onEvent) {
     let idx;
     while ((idx = buf.indexOf("\n\n")) >= 0) {
       const raw = buf.slice(0, idx); buf = buf.slice(idx + 2);
-      let ev = "message", data = "";
+      let ev = "message";
+      const dataLines = [];
       for (const line of raw.split("\n")) {
         if (line.startsWith("event:")) ev = line.slice(6).trim();
-        if (line.startsWith("data:")) data += line.slice(5).trim();
+        else if (line.startsWith("data:")) dataLines.push(line.slice(5).replace(/^ /, ""));
       }
-      if (data) { try { onEvent(ev, JSON.parse(data)); } catch(e) { console.error(e); } }
+      const data = dataLines.join("\n");
+      if (data) { try { onEvent(ev, JSON.parse(data)); } catch (e) { console.error(e, data); } }
     }
   }
 }
 
 function handleEvent(ev, data) {
-  if (ev === "route") {
-    $("hint-pill").textContent = "intent: " + data.intent;
-    setStages(data.intent === "quiz" ? ["router","hint_policy","generate","output_guard"] : ["router"]);
+  if (ev === "status") {
+    stageState = {};
+    setStages("router", []);
+  } else if (ev === "route") {
+    $("intent-pill").textContent = "intent " + data.intent;
+    $("mode-pill").textContent = data.mode || "normal";
+    $("mode-pill").className = "pill" + (data.mode === "assignment" ? "" : " gray");
+    stageState.router = true;
+  } else if (ev === "node") {
+    stageState[data.node] = true;
+    setStages(null, Object.keys(stageState).filter((k) => stageState[k]));
   } else if (ev === "retrieved") {
-    $("cites").textContent = (data.hits || []).map(h => h.id).join("、") || "—";
-    setStages(["router","retrieve","hint_policy","generate","output_guard"]);
+    renderCitations(data.hits || []);
   } else if (ev === "hint") {
     $("hint-pill").textContent = "hint L" + data.hint_level;
   } else if (ev === "guard") {
-    if (data.hit) addMsg("sys", "输出保护已拦截：" + (data.reason || ""));
+    if (data.hit) {
+      $("guard-pill").textContent = "guard 已拦截";
+      $("guard-pill").className = "pill";
+      flash("输出保护已拦截：" + (data.reason || ""), "warn");
+      addSystem("输出保护已拦截：" + (data.reason || ""));
+    } else {
+      $("guard-pill").textContent = "guard 未触发";
+      $("guard-pill").className = "pill gray";
+    }
   } else if (ev === "grade") {
-    addMsg("sys", data.passed ? "判分通过" : ("判分未通过：" + (data.error || (data.failed_cases + " 个用例失败"))));
-    setStages(["router","hint_policy","generate","output_guard","interrupt","grade","memory_wr"]);
+    const ok = !!data.passed;
+    flash(ok ? "判分通过" : ("判分未通过：" + (data.error || ((data.failed_cases || 0) + " 个用例失败"))), ok ? "ok" : "warn");
+    stageState.wait_for_answer = true;
+  } else if (ev === "memory") {
+    stageState.memory_wr = true;
+  } else if (ev === "token") {
+    // only non-restricted paths get token events; restricted paths are buffered
+    // server-side until output_guard has run.
+    if (!streamEl) {
+      streamEl = addMsg("ai", "");
+      streamEl.classList.add("streaming");
+    }
+    streamEl.dataset.raw = (streamEl.dataset.raw || "") + (data.delta || "");
+    streamEl.textContent = streamEl.dataset.raw;
   } else if (ev === "interrupt") {
     waiting = true; interruptId = data.interrupt_id;
-    currentQuiz = data.quiz;
+    const q = data.quiz || (data.payload && data.payload.quiz_id ? data.payload : null);
+    if (q) renderQuiz(q);
     $("resume").style.display = "inline-block";
-    renderQuiz(currentQuiz);
-    addMsg("sys", "请提交你的答案（代码）");
-    setStages(["router","hint_policy","generate","output_guard","interrupt"]);
+    $("send").disabled = true;
+    addSystem("请在下方输入框中提交你的答案（代码），然后点击「提交答案」");
+    stageState.wait_for_answer = true;
+  } else if (ev === "quiz") {
+    renderQuiz(data);
   } else if (ev === "message") {
-    addMsg("ai", data.content);
+    if (data.streamed && streamEl) {
+      streamEl.classList.remove("streaming");
+      streamEl.innerHTML = renderMarkdown(data.content);
+      streamEl = null;
+    } else {
+      if (streamEl) { streamEl.remove(); streamEl = null; }
+      addMsg("ai", data.content);
+    }
   } else if (ev === "done") {
     if (data.thread_id) { threadId = data.thread_id; localStorage.setItem("ta_thread", threadId); }
     if (!data.interrupted) { waiting = false; interruptId = null; $("resume").style.display = "none"; }
+    $("send").disabled = waiting;
+    $("resume").disabled = false;
+    setStages(null, Object.keys(stageState).filter((k) => stageState[k]));
+    const usage = data.usage || {calls:0, prompt_tokens:0, completion_tokens:0};
     $("state").textContent =
-      `thread: ${threadId}\nintent: ${data.intent ?? "-"}\nhint: L${data.hint_level ?? "-"}  attempts: ${data.attempt_count ?? 0}\nusage: ${data.usage ? data.usage.calls : 0} calls, ${data.usage ? data.usage.prompt_tokens : 0}/${data.usage ? data.usage.completion_tokens : 0} tokens`;
-    $("send").disabled = false;
+      `thread: ${threadId}\nintent: ${data.intent ?? "-"} · hint: L${data.hint_level ?? "-"} · attempts: ${data.attempt_count ?? 0}\n` +
+      `guard_hit: ${data.guard_hit ? "是" : "否"} · 本会话 ${usage.calls} 次调用 / ${usage.prompt_tokens + usage.completion_tokens} tokens`;
+    stageState = {};
   } else if (ev === "error") {
-    addMsg("sys", "错误：" + data.message);
+    addSystem("错误：" + data.message);
     $("send").disabled = false;
+    $("resume").disabled = false;
   }
 }
 
-function renderQuiz(q) {
-  if (!q) { $("quiz").innerHTML = "—"; return; }
-  $("quiz").innerHTML = `<div class="quiz-box"><b>${q.title || ""}</b><br>${q.prompt || ""}<br><span class="meta">id: ${q.quiz_id || ""} · 难度 ${q.difficulty ?? "-"} · 限时 ${q.time_limit_ms ?? "-"}ms</span></div>`;
-}
-
-async function send() {
-  const text = $("input").value.trim();
+/* ---------- actions ---------- */
+async function sendText(text) {
   if (!text || waiting) return;
+  flash("");
   addMsg("user", text);
   $("input").value = "";
   $("send").disabled = true;
+  streamEl = null;
   const mode = $("assignment").checked ? "assignment" : "normal";
   const body = { message: text, mode, thread_id: threadId };
-  const resp = await fetch("/chat", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body) });
-  await readSSE(resp, handleEvent);
-  $("send").disabled = false;
+  try {
+    const resp = await fetch("/chat", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body) });
+    await readSSE(resp, handleEvent);
+  } catch (e) {
+    addSystem("网络错误：" + e);
+  } finally {
+    $("send").disabled = waiting;
+  }
 }
-
 async function sendResume() {
   const answer = $("input").value.trim();
   if (!answer || !threadId) return;
+  flash("");
   addMsg("user", answer);
   $("input").value = "";
   $("resume").disabled = true;
+  streamEl = null;
   const body = { thread_id: threadId, answer, interrupt_id: interruptId };
-  const resp = await fetch("/resume", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body) });
-  await readSSE(resp, handleEvent);
-  $("resume").disabled = false;
+  try {
+    const resp = await fetch("/resume", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body) });
+    await readSSE(resp, handleEvent);
+  } catch (e) {
+    addSystem("网络错误：" + e);
+  } finally {
+    $("resume").disabled = false;
+  }
 }
 
-$("send").addEventListener("click", send);
+$("send").addEventListener("click", () => sendText($("input").value.trim()));
 $("resume").addEventListener("click", sendResume);
 $("input").addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); waiting ? sendResume() : send(); }
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); waiting ? sendResume() : sendText($("input").value.trim()); }
 });
 $("new").addEventListener("click", () => {
-  threadId = null; localStorage.removeItem("ta_thread"); waiting = false; interruptId = null; currentQuiz = null;
-  $("chat").innerHTML = ""; $("quiz").innerHTML = "—"; $("cites").textContent = "—";
-  $("state").textContent = "尚未开始"; $("hint-pill").textContent = "hint L?"; $("resume").style.display = "none";
+  threadId = null; localStorage.removeItem("ta_thread"); waiting = false; interruptId = null; currentQuiz = null; streamEl = null; stageState = {};
+  $("chat").innerHTML = ""; $("quiz").textContent = "—"; $("cites").textContent = "—"; $("flash").innerHTML = "";
+  $("state").textContent = "尚未开始"; $("hint-pill").textContent = "hint L?"; $("intent-pill").textContent = "intent —";
+  $("guard-pill").textContent = "guard 未触发"; $("guard-pill").className = "pill gray";
+  $("resume").style.display = "none"; $("send").disabled = false;
+  setStages(null, []);
 });
 $("reviews").addEventListener("click", async () => {
-  const r = await fetch("/reviews").then(r => r.json());
-  const q = r.questions && r.questions[0];
-  if (q) { addMsg("sys", "到期的复习题：" + q.title + "（说“开始复习”开始）"); }
-  else addMsg("sys", "今天没有到期复习题");
+  if (waiting) { addSystem("请先提交当前题目的答案"); return; }
+  try {
+    const r = await fetch("/reviews").then((r) => r.json());
+    const q = r.questions && r.questions[0];
+    if (q) {
+      addSystem("到期复习题：" + q.title + "（开始复习）");
+      sendText("开始复习");
+    } else {
+      addSystem("今天没有到期复习题");
+    }
+  } catch (e) { addSystem("读取复习计划失败"); }
 });
 $("usage").addEventListener("click", async () => {
-  if (!threadId) { addMsg("sys", "还没有会话"); return; }
-  const u = await fetch("/usage/" + threadId).then(r => r.json());
-  addMsg("sys", `本会话 ${u.calls} 次调用，prompt ${u.prompt_tokens} tokens，completion ${u.completion_tokens} tokens`);
+  if (!threadId) { addSystem("还没有会话"); return; }
+  const u = await fetch("/usage/" + threadId).then((r) => r.json());
+  addSystem(`本会话 ${u.calls} 次调用，prompt ${u.prompt_tokens} tokens，completion ${u.completion_tokens} tokens`);
+});
+
+/* citation chip + code copy delegation */
+$("chat").addEventListener("click", (e) => {
+  const chip = e.target.closest(".cite-chip");
+  if (chip) { highlightCite(chip.dataset.cite); return; }
+  const copyBtn = e.target.closest(".code-copy");
+  if (copyBtn) {
+    const code = copyBtn.parentElement.querySelector("code");
+    const text = code ? code.textContent : "";
+    navigator.clipboard.writeText(text).then(() => {
+      copyBtn.textContent = "已复制";
+      setTimeout(() => { copyBtn.textContent = "复制"; }, 1200);
+    }).catch(() => {});
+  }
 });
 
 async function boot() {
   try {
-    const h = await fetch("/health").then(r => r.json());
+    const h = await fetch("/health").then((r) => r.json());
     $("model-pill").textContent = h.model + " · " + (h.index.chunks || 0) + " chunks";
   } catch (e) { $("model-pill").textContent = "offline"; }
   if (threadId) {
     try {
-      const s = await fetch("/state/" + threadId).then(r => r.json());
-      if (s.interrupts && s.interrupts.length) {
-        waiting = true; interruptId = s.interrupts[0].id; currentQuiz = s.interrupts[0].value;
-        $("resume").style.display = "inline-block"; renderQuiz(currentQuiz);
-        addMsg("sys", "恢复上次未完成的练习");
+      const s = await fetch("/state/" + threadId).then((r) => r.json());
+      for (const m of (s.messages || [])) {
+        addMsg(m.role === "human" ? "user" : "ai", m.content);
       }
-    } catch (e) {}
+      if (s.quiz) renderQuiz(s.quiz);
+      if (s.citations && s.citations.length) renderCitations(s.citations.map((id) => ({id, title:"", score:null, snippet:""})));
+      $("intent-pill").textContent = "intent " + (s.intent || "—");
+      $("hint-pill").textContent = "hint L" + (s.hint_level ?? "?");
+      $("mode-pill").textContent = s.mode || "normal";
+      if (s.guard_hit) { $("guard-pill").textContent = "guard 已拦截"; $("guard-pill").className = "pill"; }
+      $("state").textContent = `thread: ${threadId}\nintent: ${s.intent ?? "-"} · hint: L${s.hint_level ?? "-"} · attempts: ${s.attempt_count ?? 0}\nguard_hit: ${s.guard_hit ? "是" : "否"}`;
+      if (s.interrupts && s.interrupts.length) {
+        waiting = true; interruptId = s.interrupts[0].id;
+        const payload = s.interrupts[0].value || {};
+        renderQuiz(s.quiz || payload);
+        $("resume").style.display = "inline-block";
+        $("send").disabled = true;
+        addSystem("恢复上次未完成的练习，请提交答案");
+      }
+    } catch (e) { /* ignore */ }
   }
 }
 boot();

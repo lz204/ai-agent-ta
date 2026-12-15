@@ -8,7 +8,7 @@ import uuid
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, StreamingResponse
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import AIMessageChunk, HumanMessage
 from langgraph.types import Command
 
 from app.config import ROOT, settings
@@ -44,20 +44,61 @@ def _run_stream(thread_id: str, payload, mode: str = "normal", user_id: str = "d
 
     try:
         usage_start = len(usage_log())
+        restrict_code = mode == "assignment"
         if is_new:
-            state = initial_state(user_id=user_id, mode=mode)
-            state["messages"] = [HumanMessage(content=payload)]
-            state["mode"] = mode
-            if mode == "assignment":
-                state["restrict_code"] = True
-            inp = state
+            # Multi-turn safety: on an existing thread only merge the new user
+            # message (and mode); do NOT re-send initial_state or it would reset
+            # hint_level / attempt_count / active_quiz / learner_profile.
+            try:
+                existing = graph.get_state(cfg).values or {}
+            except Exception:
+                existing = {}
+            if existing:
+                restrict_code = bool(existing.get("restrict_code"))
+                inp = {"messages": [HumanMessage(content=payload)], "mode": mode}
+                if mode == "assignment":
+                    inp["restrict_code"] = True
+            else:
+                state = initial_state(user_id=user_id, mode=mode)
+                state["messages"] = [HumanMessage(content=payload)]
+                state["mode"] = mode
+                if mode == "assignment":
+                    state["restrict_code"] = True
+                inp = state
         else:
             inp = payload
 
         final_state = None
         interrupted = None
+        emitted_tokens = False
         with _graph_lock:
-            for chunk in graph.stream(inp, cfg, stream_mode="updates"):
+            for item in graph.stream(inp, cfg, stream_mode=["updates", "messages"]):
+                # LangGraph returns (mode, chunk) tuples when several modes are
+                # requested. Accept a plain update dict too (tests / older
+                # graph doubles) to keep the SSE handler easy to unit test.
+                if isinstance(item, tuple) and len(item) == 2 and item[0] in ("updates", "messages"):
+                    stream_kind, chunk = item
+                else:
+                    stream_kind, chunk = "updates", item
+
+                if stream_kind == "messages":
+                    msg, meta = chunk
+                    node = (meta or {}).get("langgraph_node")
+                    # Only stream the user-facing generation node. Router JSON
+                    # classification and framework messages are never sent as
+                    # tokens; restricted (guard) paths are buffered until the
+                    # deterministic guard has run.
+                    if (
+                        node == "generate"
+                        and not restrict_code
+                        and isinstance(msg, AIMessageChunk)
+                    ):
+                        text = msg.content if isinstance(msg.content, str) else str(msg.content)
+                        if text:
+                            emitted_tokens = True
+                            yield _sse("token", {"delta": text, "node": "generate"})
+                    continue
+
                 if "__interrupt__" in chunk:
                     # Emitted after the quiz prompt message below, so the UI shows
                     # the question before the answer box.
@@ -67,6 +108,7 @@ def _run_stream(thread_id: str, payload, mode: str = "normal", user_id: str = "d
                     if not isinstance(update, dict):
                         continue
                     if node == "router":
+                        restrict_code = bool(update.get("restrict_code"))
                         yield _sse(
                             "route",
                             {
@@ -79,7 +121,17 @@ def _run_stream(thread_id: str, payload, mode: str = "normal", user_id: str = "d
                         got = update.get("retrieved") or []
                         yield _sse(
                             "retrieved",
-                            {"hits": [{"id": r.get("id"), "title": r.get("title"), "score": r.get("score")} for r in got]},
+                            {
+                                "hits": [
+                                    {
+                                        "id": r.get("id"),
+                                        "title": r.get("title"),
+                                        "score": r.get("score"),
+                                        "snippet": str(r.get("text", ""))[:300],
+                                    }
+                                    for r in got
+                                ]
+                            },
                         )
                     elif node == "hint_policy":
                         yield _sse("hint", {"hint_level": update.get("hint_level")})
@@ -122,7 +174,14 @@ def _run_stream(thread_id: str, payload, mode: str = "normal", user_id: str = "d
                     last_ai = m
                     break
             if last_ai is not None:
-                yield _sse("message", {"content": last_ai.content, "id": getattr(last_ai, "id", None)})
+                yield _sse(
+                    "message",
+                    {
+                        "content": last_ai.content,
+                        "id": getattr(last_ai, "id", None),
+                        "streamed": emitted_tokens,
+                    },
+                )
             if interrupted is not None:
                 payload_data = interrupted.value if interrupted else {}
                 yield _sse(
@@ -140,6 +199,7 @@ def _run_stream(thread_id: str, payload, mode: str = "normal", user_id: str = "d
                 "hint_level": (final_state or {}).get("hint_level"),
                 "attempt_count": (final_state or {}).get("attempt_count"),
                 "guard_hit": (final_state or {}).get("guard_hit"),
+                "guard_reason": (final_state or {}).get("guard_reason", ""),
                 "interrupted": bool(interrupted),
                 "usage": store.usage_summary(thread_id),
             },

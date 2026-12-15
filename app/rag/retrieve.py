@@ -35,7 +35,7 @@ def retrieve(
     query: str,
     top_k_retrieval: int | None = None,
     top_k_final: int | None = None,
-    rerank: bool = True,
+    rerank: bool | None = None,
     dense_only: bool = False,
     sparse_only: bool = False,
     use_rerank: bool | None = None,
@@ -44,7 +44,12 @@ def retrieve(
 
     k = top_k_retrieval or settings.top_k_retrieval
     final_k = top_k_final or settings.top_k_final
-    rerank = (use_rerank if use_rerank is not None else rerank)
+    # Default comes from settings: rerank is opt-in (RERANK_ENABLED=1) because
+    # the ablation showed no gain on the current eval set at a high CPU cost.
+    if use_rerank is not None:
+        rerank = use_rerank
+    elif rerank is None:
+        rerank = settings.rerank_enabled
     idx = get_index()
     t = {}
     t0 = time.perf_counter()

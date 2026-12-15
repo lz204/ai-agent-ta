@@ -183,7 +183,7 @@ def retrieve_node(state: TAState) -> dict:
     text = _current_query(state)
     if state.get("intent") == "quiz":
         return {}
-    result = retrieve(text, rerank=True)
+    result = retrieve(text)
     retrieved = [
         {"id": h.id, "title": h.chunk.title_path, "score": h.rerank_score if h.rerank_score is not None else h.score,
          "text": h.chunk.text, "doc": h.chunk.doc, "rrf": h.score}
@@ -306,6 +306,9 @@ def wait_for_answer(state: TAState) -> dict:
         "quiz_id": state.get("quiz", {}).get("quiz_id") or state.get("quiz_id"),
         "title": state.get("quiz", {}).get("title"),
         "prompt": state.get("quiz", {}).get("prompt"),
+        "starter": state.get("quiz", {}).get("starter", ""),
+        "difficulty": state.get("quiz", {}).get("difficulty"),
+        "time_limit_ms": state.get("quiz", {}).get("time_limit_ms"),
     }
     answer = interrupt(payload)
     if isinstance(answer, dict) and "answer" in answer:

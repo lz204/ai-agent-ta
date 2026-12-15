@@ -68,3 +68,74 @@ def test_state_endpoint(monkeypatch, tmp_path):
     r = client.get("/state/nonexistent")
     assert r.status_code == 200
     assert r.json()["intent"] is None
+
+
+def test_sse_tokens_on_unrestricted_path_and_buffered_on_restricted(monkeypatch, tmp_path):
+    """Token events only for non-restricted generate; restricted paths stay buffered."""
+    from langchain_core.messages import AIMessage, AIMessageChunk
+
+    from app.api import main as api_mod
+
+    class _Snap:
+        def __init__(self, values):
+            self.values = values
+
+    class _FakeGraph:
+        def __init__(self, restrict, with_tokens):
+            self.restrict = restrict
+            self.with_tokens = with_tokens
+            self.calls = 0
+
+        def get_state(self, cfg):
+            values = {"messages": [], "intent": "concept_qa", "hint_level": 1, "attempt_count": 0}
+            if self.calls > 0:
+                values["messages"] = [AIMessage(content="你好", id="m1")]
+            self.calls += 1
+            return _Snap(values)
+
+        def stream(self, inp, cfg, stream_mode=None):
+            yield ("updates", {"router": {"intent": "concept_qa", "mode": "normal", "restrict_code": self.restrict}})
+            if self.with_tokens and not self.restrict:
+                yield ("messages", (AIMessageChunk(content="你"), {"langgraph_node": "generate"}))
+                yield ("messages", (AIMessageChunk(content="好"), {"langgraph_node": "generate"}))
+            yield ("updates", {"generate": {"messages": [AIMessage(content="你好", id="m1")]}})
+
+    # unrestricted path emits token events and message.streamed=true
+    _setup(monkeypatch, tmp_path / "tok1")
+    monkeypatch.setattr(api_mod, "get_graph", lambda: _FakeGraph(restrict=False, with_tokens=True))
+    client = TestClient(api_mod.app)
+    r = client.post("/chat", json={"message": "你好？", "thread_id": "tok-1"})
+    body = r.text
+    assert body.count("event: token") == 2
+    assert '"streamed": true' in body
+
+    # restricted path suppresses token events; message is buffered (streamed=false)
+    _setup(monkeypatch, tmp_path / "tok2")
+    monkeypatch.setattr(api_mod, "get_graph", lambda: _FakeGraph(restrict=True, with_tokens=True))
+    r = client.post("/chat", json={"message": "这题怎么写", "thread_id": "tok-2", "mode": "assignment"})
+    body = r.text
+    assert "event: token" not in body
+    assert '"streamed": false' in body
+
+
+def test_second_chat_on_existing_thread_does_not_reset_state(monkeypatch, tmp_path):
+    """Multi-turn: /chat on a live thread merges one human message, keeps hint/attempts."""
+    from langgraph.checkpoint.memory import MemorySaver
+
+    _setup(monkeypatch, tmp_path / "multi")
+    monkeypatch.setattr(llm_mod, "invoke_text", lambda *a, **k: "回答")
+    monkeypatch.setattr(gm, "retrieve", lambda *a, **k: type("R", (), {"hits": []})())
+    shared = gm.build_graph().compile(checkpointer=MemorySaver())
+    monkeypatch.setattr(api, "get_graph", lambda: shared)
+    client = TestClient(api.app)
+    r = client.post("/chat", json={"message": "闭包是什么？", "thread_id": "multi-1"})
+    assert r.status_code == 200
+    cfg = {"configurable": {"thread_id": "multi-1"}}
+    shared.update_state(cfg, {"hint_level": 2, "attempt_count": 5})
+    r2 = client.post("/chat", json={"message": "装饰器是什么？", "thread_id": "multi-1"})
+    assert r2.status_code == 200
+    vals = shared.get_state(cfg).values
+    assert vals["hint_level"] == 2  # not reset to 1
+    assert vals["attempt_count"] == 5
+    humans = [m for m in vals["messages"] if getattr(m, "type", "") == "human"]
+    assert [m.content for m in humans] == ["闭包是什么？", "装饰器是什么？"]

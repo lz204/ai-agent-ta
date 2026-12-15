@@ -35,6 +35,10 @@ class Settings:
     embedding_model: str = field(default_factory=lambda: os.getenv("EMBEDDING_MODEL", "bge-m3"))
     reranker_model: str = field(default_factory=lambda: os.getenv("RERANKER_MODEL", "bge-reranker-v2-m3"))
     reranker_dir: str = field(default_factory=lambda: os.getenv("RERANKER_DIR", "bge-reranker-v2-m3"))
+    # Measured on the 100-question eval set: rerank lowered Recall@5 from 1.00 to
+    # 0.91 and takes ~17s per query on CPU.  Kept available (RERANK_ENABLED=1)
+    # for experiments on better-labelled evaluation sets, off by default.
+    rerank_enabled: bool = field(default_factory=lambda: os.getenv("RERANK_ENABLED", "0") == "1")
     top_k_retrieval: int = 20
     top_k_final: int = 5
     rrf_k: int = 60

@@ -1,6 +1,6 @@
 # AI Agent 学习助教（LangGraph 显式状态机）
 
-面向 Python / Agent 应用开发学习者的助教系统：**LangGraph 显式状态机**建模教学行为（意图路由 → 检索/出题 → 提示分级 → 生成 → 输出保护 → 判分 → 记忆），**BGE-M3 dense + sparse 混合检索 + RRF + bge-reranker-v2-m3 重排**，并用确定性规则约束「分级提示防泄题」。
+面向 Python / Agent 应用开发学习者的助教系统：**LangGraph 显式状态机**建模教学行为（意图路由 → 检索/出题 → 提示分级 → 生成 → 输出保护 → 判分 → 记忆），**BGE-M3 dense + sparse 混合检索 + RRF**（`bge-reranker-v2-m3` 重排代码保留，默认关闭，原因见评测），并用确定性规则约束「分级提示防泄题」。
 
 原项目 `7.Python助教机器人_项目源码`（LangChain `initialize_agent`，160 行 `main.py`）存在 4 个真实缺陷，本项目是框架级重写：
 
@@ -17,12 +17,12 @@
 
 - **显式状态机**（`app/graph.py`）：`router → {quiz_gen | retrieve | code_check | generate} → hint_policy → generate → output_guard → wait_for_answer → grade → memory_wr`
 - **意图**：`code_check / error_explain / concept_qa / quiz / chitchat`；`code_check` 是独立复用的子图（AST 语法 + 确定性规则 + 建议）。
-- **混合检索**（`app/rag/`）：BGE-M3 dense（CLS + L2）与 sparse（`relu(sparse_linear(hidden))`、每 token 最大权重）在 numpy 上全量精确打分；RRF(k=60)；`bge-reranker-v2-m3` 重排 top20→top5。语料约 92 chunk，不上 ANN。
+- **混合检索**（`app/rag/`）：BGE-M3 dense（CLS + L2）与 sparse（`relu(sparse_linear(hidden))`、每 token 最大权重）在 numpy 上全量精确打分；RRF(k=60)；`bge-reranker-v2-m3` 重排 top20→top5 可用 `RERANK_ENABLED=1` 开启，**默认关闭**（消融显示当前评测集无收益且 CPU 约 17s/query）。语料约 92 chunk，不上 ANN。
 - **分级提示防泄题**：`hint_policy` 是 `hint_level` 的唯一决策点；`output_guard` 纯规则拦截 L1/L2 下 ≥3 条可执行语句的围栏代码块。作业模式/有活跃题目时 `restrict_code=True`，SSE 不向客户端发受限路径的逐 token 事件（避免 guard 前泄漏）。
 - **等待型 interrupt**：独立 `wait_for_answer` 节点调用 `interrupt()`，恢复时写入 `student_answer/student_code`；`attempt_count` 只在 `grade` 里 +1；换题时重置 `quiz_id/attempt_count/hint_level/...`。
 - **判分**（`app/nodes/grade_runner.py`）：一次性 Docker 容器，`--network none --read-only --cap-drop ALL --user 65534 --pids-limit 64 --memory 256m --cpus 0.5`，边读输出边限制 `MAX_OUTPUT`，超时/超输出 `docker kill`。AST 预检只是快速拒绝层。Docker 不可用时返回 `status="unavailable"`，不会把未执行判为通过；只在显式 `GRADE_ALLOW_SUBPROCESS=1` 时允许非安全 subprocess 演示。
 - **记忆**（`app/memory/store.py`）：SQLite `learner_profile`、错题本、简化 SM-2 间隔重复、题库存档、token 用量。
-- **API + SSE 前端**（`app/api/main.py`, `static/index.html`）：`POST /chat`、`POST /resume`、`GET /state/{thread_id}`、`GET /reviews`、`GET /health`、`GET /usage/{thread_id}`。
+- **API + SSE 前端**（`app/api/main.py`, `static/index.html`）：`POST /chat`、`POST /resume`、`GET /state/{thread_id}`、`GET /reviews`、`GET /health`、`GET /usage/{thread_id}`。非受限路径用 LangGraph `stream_mode=["updates","messages"]` 推 `token` 事件；受限路径缓冲到 `output_guard` 之后只发 `message`。前端支持 Markdown/代码块渲染、复制代码、引用来源侧栏与点击定位、节点进度条、判分/拦截横幅。
 
 ## 目录
 
@@ -67,7 +67,7 @@ project-2-agent-ta/
 ```bash
 # 1) 依赖
 pip install -r requirements.txt
-# 可选 RAGAS（因 datasets / huggingface_hub 约束，单独装）：
+# 可选 RAGAS（见下方 RAGAS 说明；脚本内置 vertexai import shim，无需降级 langchain-community）：
 # pip install ragas==0.2.15
 
 # 2) 本地 .env（不要提交）
@@ -120,6 +120,7 @@ python -m pytest -q
 4. **Docker 不可用**：判分 `unavailable`，不降级。Windows Docker Desktop 上挂载只读目录已验证可用（python:3.11-slim）。
 5. **langgraph 1.2.9**：多 interrupt 恢复用 `Command(resume={interrupt_id: answer})` 已单测；当前复习为顺序单题（`开始复习` 取最早到期的那道），并行 `Send` 复习题未在本实现中启用（保留在知识库讲解中）；多查询改写也未启用。
 6. **模型别名漂移**：DeepSeek 会返回实际 model 名；usage 记录 `response_metadata.model_name`。
+7. **reranker 默认关闭**：`RERANK_ENABLED=1` 才加载 2.2GB reranker；默认检索走 dense+sparse+RRF。评测第 D 组仍用显式 rerank 记录对照。
 
 ## 实测结果（2026-12-15，本机 8 核 CPU / 11.8GB RAM）
 
@@ -146,12 +147,12 @@ python -m pytest -q
 - 本轮 C/D 未出现区分度（模型在 hint 约束下已不给完整代码）；不能据此说 guard 无用。确定性 canary 显示 L1/L2 拦截 100%、L3 放行；把 guard 套用到 A 组 23 条泄漏输出上，23/23 被改写（报告 json `guard_on_a_outputs`）。
 - 要测 C 的残余泄漏需要更多轮次/更强对抗/换模型；本报告保留每轮原始输出以便复核。
 
-RAGAS（`eval/reports/ragas_report.json`，12 题 × 3 次，judge 请求 `deepseek-chat`、实际返回 `deepseek-flash`）：
+RAGAS（`eval/reports/ragas_report.json`，12 题 × 3 次，judge 请求 `deepseek-chat`、实际返回 `deepseek-flash`，rerank 关闭）：
 
-- faithfulness 均值 0.8654，极差 0.0451；answer_relevancy 均值 0.8251，极差 0.0167；context_precision 均值 0.0972，极差 0.0417。
-- 注意：ragas 0.2.15 与当前 LangChain 1.x 组合存在依赖冲突（需临时 `langchain-community==0.3.17 --no-deps` 才能 import）；脚本尾部有 asyncio teardown 噪声但结果已落盘。仅作相对对比，context_precision 低是因为只标了单一 gold 且 reranker 排序与 gold 不一致。
+- faithfulness 均值 0.9204，极差 0.0365；answer_relevancy 均值 0.8014，极差 0.0048；context_precision 均值 0.0833，极差 0.1667。
+- 说明：早期版本受 ragas 0.2.15 与 langchain-community 0.4.x 的 `vertexai` import 冲突影响；已在 `eval/run_ragas.py` 内置 minimal shim，脚本现在正常退出（exit 0）。仅作相对对比；context_precision 低因为只标单一 gold 且 RRF 排序与 gold 不一致。
 
-测试：`python -m pytest -q` → 24 passed（24 个用例，含图集成、API SSE mock、guard、memory SM-2、RAG 单元测试）。
+测试：`python -m pytest -q` → 28 passed（含图集成、多轮不重置、API SSE mock、token 流式/受限缓冲、guard、memory SM-2、RAG 单元测试）。干净 venv 复现：`python -m venv .venv && .venv\\Scripts\\pip install -r requirements.txt && .venv\\Scripts\\python -m pytest -q`（模型用 `scripts/download_models.py` 下载到 `models/`；本机已验证干净 venv 通过全部测试并跑通真实 SSE 流与判分）。
 
 ## 与原项目的对照结论
 
