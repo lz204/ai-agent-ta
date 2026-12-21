@@ -1,8 +1,10 @@
 # AI Agent 学习助教（LangGraph 显式状态机）
 
+> 时间线说明：项目为本地迭代开发，Git 仓库历史自 2026-12 整理提交起。
+
 面向 Python / Agent 应用开发学习者的助教系统：**LangGraph 显式状态机**建模教学行为（意图路由 → 检索/出题 → 提示分级 → 生成 → 输出保护 → 判分 → 记忆），**BGE-M3 dense + sparse 混合检索 + RRF**（`bge-reranker-v2-m3` 重排代码保留，默认关闭，原因见评测），并用确定性规则约束「分级提示防泄题」。
 
-原项目 `7.Python助教机器人_项目源码`（LangChain `initialize_agent`，160 行 `main.py`）存在 4 个真实缺陷，本项目是框架级重写：
+第一版是作者自己写的 `7.Python助教机器人_项目源码`（LangChain `initialize_agent`，160 行 `main.py`）存在 4 个真实缺陷，本项目是第二版：用 LangGraph 框架级重写。旧版源码已放入本仓库 `legacy/`（`main.py`、`build_knowledge_base.py`），缺陷回归测试 `tests/test_legacy_defects.py` 直接对它做断言，单独 clone 本仓库也能执行：
 
 | # | 原问题 | 本项目的处理 |
 |---|---|---|
@@ -71,6 +73,7 @@ project-2-agent-ta/
 │   └── run_ragas.py         # RAGAS（需安装 ragas）
 ├── scripts/download_models.py
 ├── scripts/cleanup_checkpoints.py
+├── legacy/                  # 第一版 LangChain 脚本（main.py 160 行 / build_knowledge_base.py），供缺陷回归断言
 ├── tests/                   # 67 个单测（不启动真实 Docker）
 └── data/                    # 运行期生成：index/、ta.sqlite、checkpoints.sqlite（已 gitignore）
 ```
@@ -152,7 +155,7 @@ python scripts/cleanup_checkpoints.py --days 30
   - 另给出确定性 canary：L1/L2 guard 拦截、L3 放行；
   - 报告：`eval/reports/adversarial_report.md` / `.json`。
 - RAGAS：`eval.run_ragas` 固定 judge 模型与 prompt、temperature=0，重复 3 次报均值与极差；只报相对改进并注明 judge 局限。**注意**：当前 DeepSeek API 对 `model="deepseek-chat"` 的实际返回 `model` 字段可能是 `deepseek-flash`，报告必须记录实际返回名。若未安装 ragas，脚本会明确提示并退出，不产出伪造数字。
-  - **自评循环风险明确声明**：reference 由 DeepSeek `deepseek-flash` 基于 gold chunk 生成，judge 也是同一提供方/同一模型族的 `deepseek-flash`（请求别名 `deepseek-chat`）。同族 judge 会高估与 reference 相似的答案，`context_recall=1.0` 不代表人工标注下的真实召回。样本已落盘 `eval/reports/ragas_samples.json`，并做了作者人工抽检（见 `eval/reports/ragas_manual_audit.md`，非盲评、非独立标注者）；`python -m eval.check_ragas_citations` 做确定性引用检查（31/31 引用存在且都在检索上下文，见 `ragas_citation_check.json`）；要对外声称生成质量，仍需独立标注者或真实用户样本。
+  - **自评循环风险明确声明**：reference 由 DeepSeek `deepseek-flash` 基于 gold chunk 生成，judge 也是同一提供方/同一模型族的 `deepseek-flash`（请求别名 `deepseek-chat`）。同族 judge 会高估与 reference 相似的答案，`context_recall=1.0` 不代表人工标注下的真实召回。样本已落盘 `eval/reports/ragas_samples.json`，并做了作者人工抽检（AI 辅助整理记录；见 `eval/reports/ragas_manual_audit.md`，非盲评、非独立标注者）；`python -m eval.check_ragas_citations` 做确定性引用检查（31/31 引用存在且都在检索上下文，见 `ragas_citation_check.json`）；要对外声称生成质量，仍需独立标注者或真实用户样本。
 
 ## 已知边界（诚实声明）
 
@@ -224,11 +227,11 @@ RAGAS（`eval/reports/ragas_report.json`，12 题 × 3 次，judge 请求 `deeps
 
 - reference 来源：`reference_sources: ["llm_from_gold_chunks"]`，`reference_models: ["deepseek-flash"]`，缓存 `eval/reports/ragas_references.json`；**不是人工 gold**。judge 也是同族 `deepseek-flash`，存在自评循环/同族偏好风险。
 - 同一配置（rerank 关、多查询开）重跑 12×3 后，faithfulness/answer_relevancy/context_precision 从上一轮的 0.8319/0.7516/0.9676 变为 0.9214/0.9096/0.9787；变化幅度明显大于本轮 3 次重复的极差（0.0119/0.0067/0.0528），说明 12 题样本 + LLM reference + LLM judge 的**运行间波动很大**，不能把小样本 RAGAS 当成稳定能力指标，也不能与旧条件（无 reference、多查询关）直接比较。
-- 作者人工抽检 6/12 题见 `eval/reports/ragas_manual_audit.md`：未发现引用不存在的 chunk 或与上下文矛盾的新事实；发现一处引用格式使用了“来源：id”而非 `[id]`；抽检非盲评、非独立人工标注，不能替代独立评测。另做确定性全量检查：12 个回答的 31 个引用编号全部存在于索引且对应 chunk 均在各自检索上下文中（0 个伪造/越界引用）。
+- 作者人工抽检 6/12 题（AI 辅助整理记录）见 `eval/reports/ragas_manual_audit.md`：未发现引用不存在的 chunk 或与上下文矛盾的新事实；发现一处引用格式使用了“来源：id”而非 `[id]`；抽检非盲评、非独立人工标注，不能替代独立评测。另做确定性全量检查：12 个回答的 31 个引用编号全部存在于索引且对应 chunk 均在各自检索上下文中（0 个伪造/越界引用）。
 - 说明：早期版本受 ragas 0.2.15 与 langchain-community 0.4.x 的 `vertexai` import 冲突影响；已在 `eval/run_ragas.py` 内置 minimal shim，脚本 exit 0 并写出报告（进程退出时可能打印 anyio 清理告警，不影响 JSON 产出）。
 
-测试：`python -m pytest -q` → **67 passed**（图集成、多轮不重置、Send 并行复习逐个 interrupt 恢复、基础设施失败后回到 wait_for_answer 并可用同题重试、**旧库升级迁移顺序**、API SSE mock、token 流式/受限缓冲、guard 变体/未闭合围栏、memory SM-2、多查询 fallback、RAG 单元测试、判分协议/伪造回归、身份归属、限流/并发/token 预算、checkpoint 清理）。单测**不启动真实 Docker**（`tests/conftest.py` 禁用 Docker 路径；review 测试同时 mock `app.nodes.review.run_student_code`）；真实 Docker 判分、恶意代码伪造拒绝和 pinned digest 由人工命令另行验证。legacy 源码缺失时 `test_legacy_defects.py` 显式 `pytest.skip`，不再用 return 伪造通过。干净 venv 复现：`python -m venv .venv && .venv\\Scripts\\pip install -r requirements.txt && .venv\\Scripts\\python -m pytest -q`（模型用 `scripts/download_models.py` 下载到 `models/`）。
+测试：`python -m pytest -q` → **67 passed**（2026-12-21 用本仓库 `.venv` 实跑复核，输出见 `eval/reports/pytest_run.txt`，67 passed in 62.10s；含 `test_legacy_defects.py` 对 `legacy/` 旧版源码的缺陷断言，无 skip）。覆盖图集成、多轮不重置、Send 并行复习逐个 interrupt 恢复、基础设施失败后回到 wait_for_answer 并可用同题重试、**旧库升级迁移顺序**、API SSE mock、token 流式/受限缓冲、guard 变体/未闭合围栏、memory SM-2、多查询 fallback、RAG 单元测试、判分协议/伪造回归、身份归属、限流/并发/token 预算、checkpoint 清理。单测**不启动真实 Docker**（`tests/conftest.py` 禁用 Docker 路径；review 测试同时 mock `app.nodes.review.run_student_code`）；真实 Docker 判分、恶意代码伪造拒绝和 pinned digest 由人工命令另行验证。干净 venv 复现：`python -m venv .venv && .venv\\Scripts\\pip install -r requirements.txt && .venv\\Scripts\\python -m pytest -q`（模型用 `scripts/download_models.py` 下载到 `models/`）。
 
 ## 与原项目的对照结论
 
-原项目 4 个缺陷由 `tests/test_legacy_defects.py` 对原始源码做断言（文件不存在时自动跳过）。逐条见上表。
+第一版（旧版）的 4 个缺陷由 `tests/test_legacy_defects.py` 对本仓库 `legacy/` 下的旧版源码直接做断言（不再依赖仓库外的兄弟目录；`legacy/main.py` 缺失时才跳过）。逐条见上表。
